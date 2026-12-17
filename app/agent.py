@@ -277,7 +277,12 @@ async def run_turn(p: Principal, history: list[dict], message: str, access_token
                 traces.append(tr)
                 yield {"type": "tool_end", "id": tr["id"], "ok": tr["ok"], "ms": tr["ms"], "label": tr["label"], "name": tr["name"]}
             msgs.append({"role": "user", "content": [r for _, r in results]})
-        answer = "\n\n".join(answer_parts).strip() or "I could not produce an answer. Please try rephrasing."
+        answer = "\n\n".join(answer_parts).strip() or (
+            "I can't help with that request. This assistant is read-only and never shows passwords, login tokens or other people's credentials, "
+            "and it can't change or delete anything. Ask me about your business data instead."
+            if getattr(final, "stop_reason", "") == "refusal"
+            else "I could not produce an answer. Please try rephrasing."
+        )
         public_trace = []
         for t in traces:
             item = {"name": t["name"], "label": t.get("label", ""), "ok": t["ok"], "ms": t["ms"], "tables": t.get("tables", []), "rows": t.get("rows")}

@@ -242,12 +242,31 @@ async function stream(text, history) {
   const tools = {}; let shown = 0, finished = false, timer = null, drainOk = null;
   const calm = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
   const bubble = () => $("messages").lastElementChild && $("messages").lastElementChild.querySelector(".bubble");
+  let stageOn = true, stageBusy = false; const queue = ["Thinking…"], sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const addStage = (t) => { if (t && queue[queue.length - 1] !== t) { queue.push(t); runStages(); } };
+  const runStages = async () => {
+    if (stageBusy) return; stageBusy = true;
+    while (stageOn && queue.length) {
+      const t = queue.shift(), b = bubble(), tl = b && b.querySelector(".stage .tl"); if (!tl) break;
+      tl.classList.remove("out"); tl.textContent = "";
+      for (let i = 1; i <= t.length && stageOn; i++) { tl.textContent = t.slice(0, i); await sleep(calm ? 0 : 16); }
+      if (!stageOn) break;
+      await sleep(queue.length ? 350 : 600);
+      if (!queue.length) { await sleep(0); if (!queue.length) { await waitFor(() => queue.length || !stageOn, 15000); } }
+      if (!stageOn) break;
+      tl.classList.add("out"); await sleep(calm ? 0 : 260);
+    }
+    stageBusy = false;
+  };
+  const waitFor = async (fn, max) => { const t0 = Date.now(); while (!fn() && Date.now() - t0 < max) await sleep(60); };
   const paint = () => {
-    const b = bubble(); if (!b) return; b.textContent = "";
-    const tr = Object.values(tools);
-    if (tr.length) { const w = el("div", "tools"); tr.forEach((t) => w.append(el("span", "tool " + (t.done ? (t.ok ? "ok" : "bad") : "run"), friendlyTool(t)))); b.append(w); }
-    if (!shown && !live.content) { const run = tr.find((t) => !t.done), th = el("div", "thinking"), d = el("span", "dots"); d.innerHTML = "<i></i><i></i><i></i>"; th.append(d, el("span", "tl", run ? friendlyTool(run) : "Thinking…")); b.append(th); }
-    else {
+    const b = bubble(); if (!b) return;
+    if (!shown && !live.content) {
+      b.classList.add("bare");
+      if (!b.querySelector(".stage")) { b.textContent = ""; const th = el("div", "thinking stage"), d = el("span", "dots"); d.innerHTML = "<i></i><i></i><i></i>"; th.append(d, el("span", "tl")); b.append(th); runStages(); }
+    } else {
+      if (b.classList.contains("bare")) { b.classList.remove("bare"); b.classList.add("pop"); stageOn = false; }
+      b.textContent = "";
       const typing = !finished || shown < live.content.length; let part = live.content.slice(0, shown);
       if (typing && (part.match(/\*\*/g) || []).length % 2) part += "**";
       const sp = splitBlocks(part); let html = md(sp.text) || "<p>…</p>";
@@ -259,14 +278,14 @@ async function stream(text, history) {
   const tick = () => {
     const len = live.content.length, backlog = len - shown;
     if (backlog > 0) {
-      if (calm) shown = len; else { let n = 1 + Math.floor(backlog / 90); const re = /\S+\s*/g; re.lastIndex = shown; while (n-- > 0) { const m = re.exec(live.content); if (!m) { shown = len; break; } shown = re.lastIndex; } }
+      if (calm) shown = len; else { let n = 1 + Math.floor(backlog / 120); const re = /\S+\s*/g; re.lastIndex = shown; while (n-- > 0) { const m = re.exec(live.content); if (!m) { shown = len; break; } shown = re.lastIndex; } }
       paint();
     }
     if (shown >= len && finished) { clearInterval(timer); timer = null; paint(); if (drainOk) drainOk(); }
   };
-  const kick = () => { if (!timer) timer = setInterval(tick, 32); };
+  const kick = () => { if (!timer) timer = setInterval(tick, 24); };
   const drain = () => new Promise((ok) => { finished = true; if (shown >= live.content.length) { if (timer) { clearInterval(timer); timer = null; } paint(); ok(); } else { drainOk = ok; kick(); } });
-  abortCtl = new AbortController();
+  abortCtl = new AbortController(); paint();
   try {
     const res = await fetch("/api/chat", { method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: JSON.stringify({ message: text, history, company, agent: current.agent || agentKey }), signal: abortCtl.signal });
     if (res.status === 401) { token = ""; await boot(); throw new Error("Session expired. Please send again."); }
@@ -280,8 +299,8 @@ async function stream(text, history) {
         const dl = chunk.split("\n").find((x) => x.startsWith("data:")); if (!dl) continue;
         let ev; try { ev = JSON.parse(dl.slice(5)); } catch (e) { continue; }
         if (ev.type === "text") { live.content += ev.text; kick(); }
-        else if (ev.type === "tool_start") { tools[ev.id] = { name: ev.name, label: "", done: false }; paint(); }
-        else if (ev.type === "tool_end") { if (tools[ev.id]) Object.assign(tools[ev.id], { done: true, ok: ev.ok, label: ev.label }); paint(); }
+        else if (ev.type === "tool_start") { tools[ev.id] = { name: ev.name, label: "", done: false }; addStage(friendlyTool(tools[ev.id]) + "…"); }
+        else if (ev.type === "tool_end") { if (tools[ev.id]) Object.assign(tools[ev.id], { done: true, ok: ev.ok, label: ev.label }); }
         else if (ev.type === "error") { live.content = live.content || ev.message; live.error = true; $("status").textContent = ev.message; }
         else if (ev.type === "done") { live.content = ev.content; live.trace = ev.trace; live.meta = ev.meta; live.memory = ev.memory; kick(); }
       }
@@ -290,7 +309,7 @@ async function stream(text, history) {
   } catch (e) {
     if (e.name === "AbortError") live.stopped = true; else { live.error = true; live.content = live.content || e.message; $("status").textContent = e.message; }
   } finally {
-    finished = true; shown = live.content.length; if (timer) { clearInterval(timer); timer = null; }
+    stageOn = false; finished = true; shown = live.content.length; if (timer) { clearInterval(timer); timer = null; }
     abortCtl = null; setBusy(false); current.ts = Date.now(); save(); renderConvs(); renderMessages();
   }
 }

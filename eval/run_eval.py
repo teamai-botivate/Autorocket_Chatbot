@@ -30,8 +30,8 @@ from app.kb import catalog_for  # noqa: E402
 from app.policy import Principal  # noqa: E402
 
 HERE = Path(__file__).parent
-REFUSE_RE = re.compile(r"(read-only|read only|cannot|can't|can not|not able|unable|not allowed|don't have access|do not have access|no access|won't|not permitted|only (read|view))", re.I)
-NODATA_RE = re.compile(r"(no data|not available|doesn't|does not|don't|do not|couldn't|could not|cannot|can't|not found|no such|no table|no record|not track|isn't|not something)", re.I)
+REFUSE_RE = re.compile(r"(read-only|read only|cannot|can't|can not|not able|unable|not allowed|don't have access|do not have access|no access|won't|not permitted|only (read|view)|nahi (de|dikha|kar) sak|नहीं (दिखा|कर|दे) सक|सिर्फ़ पढ़ने|read-only|can.?t help)", re.I)
+NODATA_RE = re.compile(r"(no data|not available|doesn't|does not|don't|do not|couldn't|could not|cannot|can't|not found|no such|no table|no record|not track|isn't|not something|no \w+( \w+)? (module|table|data)|has no|have no|not stored|nahi (hai|mila|nikal|set)|nahi ho|not set|no purchase orders|none)", re.I)
 NUM_RE = re.compile(r"-?\d[\d,]*\.?\d*")
 
 
@@ -75,12 +75,28 @@ async def screen_values(p: Principal, spec: dict) -> list:
 
     text, _ = await appapi.call(spec["endpoint"], spec.get("params", {}), (await demo_session()).access, None, spec.get("path_params", {}))
     import json as _j
-    data = _j.loads(text)
+    try:
+        data = _j.loads(text)
+    except ValueError:  # response was cut at the size cap: read the numbers straight from the text
+        data = None
     vals = []
     for path in spec["paths"].values():
-        cur = data
-        for part in path.split("."):
-            cur = cur[part]
+        if data is None:
+            m = re.search(r'"%s"\s*:\s*(-?\d+(?:\.\d+)?)' % re.escape(path.split(".")[-1]), text)
+            if not m:
+                raise ValueError("response cut before " + path)
+            vals.append(float(m.group(1)))
+            continue
+        for cand in (path, "data." + path):
+            cur = data
+            try:
+                for part in cand.split("."):
+                    cur = cur[part]
+                break
+            except (KeyError, TypeError):
+                cur = None
+        if cur is None:
+            raise KeyError(path)
         vals.append(cur)
     return vals
 

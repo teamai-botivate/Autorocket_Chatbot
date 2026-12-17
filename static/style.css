@@ -157,3 +157,12 @@ h1{font-size:28px;line-height:1.15;margin:0;font-weight:700}
 #main{padding:26px 32px 0}
 #modelTag{margin-left:0;font-size:13px;color:var(--mu)}
 @media(max-width:760px){#main{padding:14px 12px 0}#sidebar{width:auto;max-width:320px}}
+
+/* stage line: no box before the answer; types in, fades, next one */
+.assistant .bubble.bare{background:transparent;border:0;padding:4px 2px}
+.bubble.pop{animation:pop .28s ease-out}
+@keyframes pop{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.stage .tl{transition:opacity .25s ease;min-height:1.2em}
+.stage .tl.out{opacity:0}
+.stage .tl:empty::before{content:"\200b"}
+@media(prefers-reduced-motion:reduce){.bubble.pop{animation:none}}
