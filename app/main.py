@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from . import agents as agents_mod
 from .agent import run_turn
 from .auth import AuthError, access_token_for, demo_session, same_key, verify_token
 from .config import ROOT, get_settings
@@ -109,6 +110,15 @@ async def meta(authorization: str | None = Header(default=None)):
     return {"model": get_settings().model, "role": p.role, "name": p.name, "tables": len(catalog_for(p).tables)}
 
 
+@app.get("/api/agents")
+async def list_agents(authorization: str | None = Header(default=None)):
+    p = _principal(authorization)
+    return {"agents": [
+        {"key": a.key, "name": a.name, "tagline": a.tagline, "icon": a.icon, "color": a.color, "suggestions": a.suggestions}
+        for a in agents_mod.allowed_for(p)
+    ]}
+
+
 class ChatMsg(BaseModel):
     role: str
     content: str = Field(default="", max_length=8000)
@@ -119,6 +129,7 @@ class ChatReq(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
     history: list[ChatMsg] = Field(default_factory=list, max_length=40)
     company: str = Field(default="", max_length=120)
+    agent: str = Field(default="super", max_length=40)
 
 
 @app.post("/api/chat")
@@ -128,10 +139,12 @@ async def chat(req: ChatReq, request: Request, authorization: str | None = Heade
     company = "".join(ch for ch in req.company if ch.isprintable() and ch not in "\r\n").strip()[:80]
     p = Principal(p.user_id, p.tenant_id, p.role, p.name, company)  # display-only label
 
+    if agents_mod.get_agent(req.agent) and not agents_mod.can_use(p, req.agent):
+        raise HTTPException(403, "This assistant is not available for your role.")
     access = await access_token_for(p.user_id)
 
     async def gen():
-        agen = run_turn(p, [m.model_dump() for m in req.history], req.message, access)
+        agen = run_turn(p, [m.model_dump() for m in req.history], req.message, access, req.agent)
         try:
             async for ev in agen:
                 if await request.is_disconnected():

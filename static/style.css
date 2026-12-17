@@ -1,5 +1,4 @@
-:root{--bg:#fff;--bg2:#f5f6f8;--bd:#e3e5ea;--tx:#1d2130;--mu:#6b7385;--pr:#4f46e5;--prx:#fff;--er:#c0392b;--up:#1a9d5b;--dn:#c0392b}
-@media(prefers-color-scheme:dark){:root{--bg:#14161d;--bg2:#1c1f29;--bd:#2b2f3c;--tx:#e8eaf0;--mu:#9099ad;--pr:#7c7cf5;--prx:#0e0f14}}
+:root{--bg:#f6f7f9;--bg2:#ffffff;--bd:#e5e7eb;--tx:#172033;--mu:#667085;--pr:#4f39f6;--prx:#fff;--er:#b42318;--up:#16825d;--dn:#b42318;--accent-soft:#ecebfe;--radius-sm:10px;--radius-md:14px;--shadow:0 10px 28px rgba(16,24,40,.06)}
 *{box-sizing:border-box}html,body{height:100%;margin:0}
 body{font:15px/1.5 system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--tx)}
 #app{display:flex;height:100%}
@@ -97,3 +96,64 @@ html,body{height:100dvh}#app{height:100dvh}
 .who{font-size:12px;color:var(--mu);padding-top:8px;border-top:1px solid var(--bd)}
 .sugs{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px}
 .meta-line{font-size:12px;color:var(--mu);margin-top:6px}
+
+/* ---- AutoRocket AI Agent Service look (light, indigo) ---- */
+body{font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg)}
+.app-shell{display:grid;grid-template-columns:260px minmax(0,1fr);height:100dvh;overflow:hidden}
+.sidebar{background:#fff;border-right:1px solid var(--bd);padding:24px 18px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;width:auto;border-radius:0}
+.brand{display:flex;align-items:center;gap:12px;margin-bottom:20px;color:inherit;text-decoration:none}
+.brand-mark{display:grid;width:38px;height:38px;place-items:center;border-radius:var(--radius-sm);background:var(--pr);color:#fff;font-weight:800}
+.brand-title{font-size:14px;font-weight:800}.brand-subtitle{color:var(--mu);font-size:12px;margin-top:2px}
+.nav-label{color:var(--mu);font-size:11px;font-weight:700;margin:16px 10px 8px;text-transform:uppercase}
+.nav-link{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:var(--radius-sm);color:var(--mu);font-size:14px;font-weight:600;cursor:pointer;border:0;background:none;width:100%;text-align:left}
+.nav-link:hover,.nav-link.active{background:var(--accent-soft);color:var(--pr)}
+.nav-ico{display:grid;place-items:center;width:26px;height:26px;border-radius:8px;color:#fff;font-size:14px}
+.newchat{border-radius:999px;margin:0 4px 8px}
+.main{display:flex;flex-direction:column;min-width:0;height:100dvh;overflow:hidden;padding:26px 32px 0}
+.topbar{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;margin-bottom:18px;border:0;padding:0;font-weight:400}
+.titles{flex:1;min-width:0}
+.eyebrow{color:var(--mu);font-size:12px;font-weight:700;margin-bottom:8px;text-transform:uppercase}
+h1{font-size:28px;line-height:1.15;margin:0;font-weight:700}
+.subtle{color:var(--mu);font-size:14px;line-height:1.55;margin:8px 0 0}
+.status-pill{display:inline-flex;align-items:center;gap:8px;padding:8px 11px;border:1px solid var(--bd);border-radius:999px;background:#fff;color:var(--mu);font-size:13px;white-space:nowrap}
+.status-pill .dot{width:8px;height:8px;border-radius:50%;background:var(--up)}
+.sidebar-toggle{display:none}
+.section{overflow:auto;padding-bottom:30px}
+.section-heading h2{font-size:18px;margin:6px 0 14px}
+.advisor-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px}
+.advisor-card{display:grid;grid-template-rows:auto 1fr auto;gap:18px;padding:22px;min-height:290px;border:1px solid #e7eaf0;border-radius:var(--radius-md);background:#fff;box-shadow:var(--shadow);transition:transform .16s,border-color .16s,box-shadow .16s}
+.advisor-card:hover{transform:translateY(-3px);border-color:#ccd5e4;box-shadow:0 18px 44px rgba(16,24,40,.11)}
+.advisor-icon{display:grid;width:42px;height:42px;place-items:center;border-radius:var(--radius-md);color:#fff;font-size:20px}
+.advisor-title{margin:0;font-size:17px;line-height:1.35}
+.advisor-subtitle{margin-top:7px;color:var(--mu);font-size:14px;line-height:1.45}
+.advisor-label{margin-top:16px;color:#98a2b3;font-size:12px;font-weight:700}
+.advisor-tags{display:flex;flex-direction:column;gap:5px;margin-top:8px}
+.advisor-tag{color:#4d5b70;font-size:12px;line-height:1.3}
+.advisor-action{display:grid;min-height:36px;place-items:center;border-radius:999px;background:#52607a;color:#fff;font-size:14px;font-weight:700;border:0;cursor:pointer;transition:background .16s}
+.advisor-card:hover .advisor-action{background:var(--pr)}
+#workspace{display:flex;flex-direction:column;flex:1;min-height:0}
+#workspace[hidden],#home[hidden],#chatsBox[hidden]{display:none}
+#messages{background:transparent;padding:6px 0 14px}
+.assistant .bubble{background:#fff;box-shadow:var(--shadow)}
+.user .bubble{background:var(--pr)}
+#composer{border:0;padding:8px 0 16px;background:transparent}
+#composer .row{max-width:860px}
+.sidebar-backdrop{display:none}
+.who{margin-top:auto;font-size:12px;color:var(--mu);padding-top:10px;border-top:1px solid var(--bd)}
+.conv{border-radius:var(--radius-sm)}.conv:hover,.conv.on{background:var(--accent-soft)}
+.welcome{margin:auto}
+.welcome .agent-ico{display:inline-grid;place-items:center;width:52px;height:52px;border-radius:16px;color:#fff;font-size:26px;margin-bottom:10px}
+@media(max-width:1100px){.advisor-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){
+  .app-shell{grid-template-columns:1fr}
+  .sidebar{position:fixed;inset:0 18% 0 0;max-width:320px;z-index:20;transform:translateX(-100%);transition:transform .26s;box-shadow:2px 0 18px rgba(0,0,0,.2)}
+  .sidebar.open{transform:none}.sidebar-backdrop.on{display:block;position:fixed;inset:0;background:rgba(16,24,40,.35);z-index:10}
+  .sidebar-toggle{display:block;background:#fff}
+  .main{padding:14px 12px 0}h1{font-size:20px}.advisor-grid{grid-template-columns:1fr;gap:14px}
+  .status-pill{display:none}.advisor-card{min-height:0}
+}
+#sidebar{width:auto;max-width:none}
+#topbar{padding:0;border:0;font-weight:400;margin-bottom:18px;align-items:flex-start}
+#main{padding:26px 32px 0}
+#modelTag{margin-left:0;font-size:13px;color:var(--mu)}
+@media(max-width:760px){#main{padding:14px 12px 0}#sidebar{width:auto;max-width:320px}}

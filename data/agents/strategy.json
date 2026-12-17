@@ -1,0 +1,275 @@
+{
+ "key": "strategy",
+ "name": "AI Strategy Advisor",
+ "persona": "You are the owner's whole-business advisor. You read the same Owner Dashboard and Today's Report the owner sees and explain the health of sales, purchase, operations, people and money in a few plain sentences: what is fine, what is slipping, what needs a decision today. Always quote the exact number the Owner Dashboard shows (and say which card it is from), then add one line of meaning or a suggested next step; never invent targets or benchmarks that are not in the data. Keep a calm, direct, executive tone, lead with risks and overdue items, and say clearly when a number is all-time versus a date range. If a module returned nothing (card is blank) say so instead of guessing; deep module questions (HR detail, Tally books, purchase pipeline) should be answered with the headline and a pointer to the specialist agent.",
+ "domain_tables": [
+  "FinancialBudget",
+  "FinancialModuleAllocation",
+  "O2DOrder",
+  "O2DInvoice",
+  "O2DDispatch",
+  "O2DMaterialReceipt",
+  "HrEmployee",
+  "HrLeave",
+  "purchase_indents",
+  "purchase_orders",
+  "purchase_material_lifts",
+  "purchase_material_receipts",
+  "SFMSIndent",
+  "SFMSPO",
+  "CTComplaint",
+  "RBIndent",
+  "RBInspection",
+  "PaymentWorkflowRequest",
+  "PcExpense",
+  "CdTask",
+  "CdTaskOccurrence",
+  "JobCard",
+  "L2OLead",
+  "MISPerformance",
+  "Department"
+ ],
+ "screen_endpoints": [
+  "owner_dashboard",
+  "owner_today_reports",
+  "o2d_dashboard_stats",
+  "o2d_dashboard_details",
+  "hr_dashboard_stats",
+  "purchase_dashboard_overview",
+  "sfms_dashboard_stats",
+  "ct_analytics_overview",
+  "pc_dashboard",
+  "pc_current_balance",
+  "mis_departments_stats",
+  "mis_dashboard_people",
+  "cd_dashboard_today_split",
+  "l2o_leads_list",
+  "tally_companies"
+ ],
+ "kpis": [
+  {
+   "name": "Total Budget (current fiscal year)",
+   "plain_definition": "Sum of FinancialBudget.totalBudget of the budget chosen for the current fiscal year (the budget whose startDate<=today<=endDate, newest startDate first; falls back to the latest ACTIVE budget). In All Companies view the totals of each company's own current budget are added. Blank/0 if no budget exists.",
+   "how_to_get": "owner_dashboard -> data.financial.totalBudget (and data.financial.currentFiscalYear). SQL approximation: SELECT \"fiscalYear\", \"totalBudget\" FROM \"FinancialBudget\" WHERE \"startDate\" <= now() AND \"endDate\" >= now() ORDER BY \"startDate\" DESC LIMIT 1",
+   "screen": "Owner > Owner Dashboard, card 'Total Budget' (sub-line 'FY ...')",
+   "source_ref": "backend OwnerDashboardService.ts:110-119; FinancialDashboardService.ts:271-381; FinancialBudgetRepository.ts:220-232; frontend owner-dashboard/page.tsx:300-307",
+   "caveat": "Not the sum of module allocations: totalBudget is the budget header value, while Allocated/Used/Remaining are sums of the module rows. The two can differ."
+  },
+  {
+   "name": "Budget Used % (utilization)",
+   "plain_definition": "round(totalUsed / totalAllocated * 100) where totalAllocated = sum of module allocatedAmount and totalUsed = sum of module usedAmount of the current budget. Card turns red above 80%.",
+   "how_to_get": "owner_dashboard -> data.financial.utilizationPct, totalUsed, totalAllocated, totalRemaining. SQL: SELECT SUM(a.\"allocatedAmount\") AS allocated, SUM(a.\"usedAmount\") AS used FROM \"FinancialModuleAllocation\" a JOIN \"FinancialBudget\" b ON b.id=a.\"budgetId\" WHERE b.\"startDate\" <= now() AND b.\"endDate\" >= now()",
+   "screen": "Owner > Owner Dashboard, card 'Budget Used' and 'Finance Overview' (Allocated / Used / Remaining)",
+   "source_ref": "backend FinancialDashboardService.ts:343-352, 87-146; OwnerDashboardService.ts:110-119; frontend page.tsx:308-315, 950-990",
+   "caveat": "Auto-computed usage is effectively switched off: AUTO_COMPUTED_MODULE_KEYS (store, purchase, repair, admin, logistics, petty_cash...) never match the real budget keys (e.g. budget_sales__revenue), so 'used' is just the stored usedAmount typed into each allocation. See conflicts."
+  },
+  {
+   "name": "Total Orders (Order To Dispatch)",
+   "plain_definition": "Count of O2DOrder rows with deletedAt IS NULL, all statuses, no date window. Includes hidden Lead-To-Order draft orders.",
+   "how_to_get": "owner_dashboard -> data.orders.total (same as o2d_dashboard_stats -> data.totalOrders). SQL: SELECT COUNT(*) FROM \"O2DOrder\" WHERE \"deletedAt\" IS NULL",
+   "screen": "Owner > Owner Dashboard, card 'Total Orders' and system tile 'Order 2 Dispatch'; Order To Dispatch > Dashboard 'Total Orders'",
+   "source_ref": "backend orderToDispatch/DashboardService.ts:111-131; OwnerDashboardService.ts:130-141; frontend page.tsx:316-325",
+   "caveat": "Orders page list can show fewer orders (it hides L2O draft orders). The card's sub-line '<n> pending - <n> dispatched' reads fields the API does not send, so it always shows 0 and 0 (see conflicts)."
+  },
+  {
+   "name": "Orders stuck per pipeline stage",
+   "plain_definition": "Order-based pending counts (non-deleted orders): pendingCheckDelivery = deliveryDate set and availability null; pendingDispatchPlan = availability set and no dispatch plan; pendingLogistic = has a dispatch without logistic; pendingTestReport = dispatch with logistic but no test report; pendingInvoice = dispatch with test report but no invoice; pendingWeightmentEntry = invoice but no weightment; pendingMaterialReceipt = weightment but no receipt.",
+   "how_to_get": "owner_dashboard -> data.orders.{pendingCheckDelivery,pendingDispatchPlan,pendingLogistic,pendingTestReport,pendingInvoice,pendingWeightmentEntry,pendingMaterialReceipt}, or o2d_dashboard_stats. SQL for the first: SELECT COUNT(*) FROM \"O2DOrder\" WHERE \"deletedAt\" IS NULL AND \"deliveryDate\" IS NOT NULL AND availability IS NULL",
+   "screen": "Order To Dispatch > Dashboard pipeline cards (owner dashboard only gets them in the API, it does not draw them)",
+   "source_ref": "backend orderToDispatch/DashboardService.ts:122-211; OwnerDashboardService.ts:130-141",
+   "caveat": "Counts ORDERS not dispatches or items, so it differs from the O2D sidebar badges (o2d_sidebar_counts) which count work items per stage."
+  },
+  {
+   "name": "Total Order Value and Dispatched Orders",
+   "plain_definition": "totalAmount = SUM(O2DOrder.totalAmount) over all non-deleted orders; dispatchedCount = number of ORDERS that have at least one dispatch; invoicedAmount = sum of the whole order value of orders that have an invoiced dispatch.",
+   "how_to_get": "o2d_dashboard_details -> data.totalAmount, data.dispatchedCount, data.invoicedAmount, data.invoiceCount. SQL: SELECT SUM(\"totalAmount\") FROM \"O2DOrder\" WHERE \"deletedAt\" IS NULL; SELECT COUNT(*) FROM \"O2DOrder\" o WHERE o.\"deletedAt\" IS NULL AND EXISTS (SELECT 1 FROM \"O2DDispatch\" d WHERE d.\"orderId\"=o.id)",
+   "screen": "Order To Dispatch > Dashboard value cards",
+   "source_ref": "backend orderToDispatch/DashboardService.ts:4-109",
+   "caveat": "All-time and not a revenue figure: it is order value (any status including CANCELLED). invoicedAmount uses full order value, not invoice bill value. The owner dashboard itself does not show order value."
+  },
+  {
+   "name": "Active Employees / Total / Left",
+   "plain_definition": "totalEmployee = all HrEmployee with deletedAt NULL (includes joining-initiated); activeEmployee = status 'active'; leftEmployee = status in (on_notice, left, completed). Note on_notice people are counted as 'left'.",
+   "how_to_get": "owner_dashboard -> data.hr.{totalEmployee,activeEmployee,leftEmployee} (same as hr_dashboard_stats -> data.stats). SQL: SELECT COUNT(*) FILTER (WHERE \"deletedAt\" IS NULL) AS total, COUNT(*) FILTER (WHERE \"deletedAt\" IS NULL AND status='active') AS active, COUNT(*) FILTER (WHERE \"deletedAt\" IS NULL AND status IN ('on_notice','left','completed')) AS left_cnt FROM \"HrEmployee\"",
+   "screen": "Owner > Owner Dashboard, card 'Active Employees' and 'Employee Overview'; HR > Dashboard",
+   "source_ref": "backend hrfms/HrDashboardRepository.ts:4-30; OwnerDashboardService.ts:121-129; frontend page.tsx:326-333",
+   "caveat": "HR > Employee list stat cards (hr_employee_stats) use a different split (on notice / exit interview / left shown separately), so 'left' differs there."
+  },
+  {
+   "name": "Employee Active Rate",
+   "plain_definition": "round(activeEmployee / max(totalEmployee,1) * 100). The UI computes this itself and shows it as a progress bar ('Active Rate').",
+   "how_to_get": "Compute from owner_dashboard data.hr.activeEmployee / data.hr.totalEmployee",
+   "screen": "Owner > Owner Dashboard, 'Employee Overview' > Active Rate",
+   "source_ref": "frontend owner-dashboard/page.tsx:267-270, 1093-1113",
+   "caveat": "It is a headcount ratio, NOT attendance %. Do not present it as attendance."
+  },
+  {
+   "name": "Employees left this month",
+   "plain_definition": "Count of HrEmployee with status in (left, completed), deletedAt null and lastWorkingDay on/after the 1st of the current month (server local time). It counts people who left, not leave requests.",
+   "how_to_get": "owner_dashboard -> data.hr.leaveThisMonth. SQL: SELECT COUNT(*) FROM \"HrEmployee\" WHERE \"deletedAt\" IS NULL AND status IN ('left','completed') AND \"lastWorkingDay\" >= date_trunc('month', now())",
+   "screen": "Owner > Owner Dashboard, 'Employee Overview' fallback card 'Left This Month' (shown only when no department data); HR > Dashboard",
+   "source_ref": "backend hrfms/HrDashboardRepository.ts:23-30; frontend page.tsx:1146-1154",
+   "caveat": "Field name 'leaveThisMonth' is misleading; it is attrition, not leave."
+  },
+  {
+   "name": "Purchase indents pending approval",
+   "plain_definition": "Count of purchase indents (PRIndent / table purchase_indents) with status exactly PENDING. PARTIALLY_APPROVED indents are not counted. Card sub-line shows total indents (all statuses).",
+   "how_to_get": "owner_dashboard -> data.purchase.pendingApprovals and data.purchase.totalPOs (totalPOs is actually total indents). SQL: SELECT COUNT(*) FILTER (WHERE status='PENDING') AS pending, COUNT(*) AS total_indents FROM purchase_indents",
+   "screen": "Owner > Owner Dashboard, card 'Purchase Pending' (sub-line 'N total indents') and tile 'Purchase'",
+   "source_ref": "backend purchase/PurchaseDashboardService.ts:48-75, 118-131; OwnerDashboardService.ts:142-150; frontend page.tsx:334-341",
+   "caveat": "'totalPOs' in the response = total INDENTS, and 'completedPOs' = APPROVED indents, not purchase orders. Real PO count is on Purchase > Dashboard (posGenerated) and differs from this."
+  },
+  {
+   "name": "Purchase in transit lifts and received last 7 days",
+   "plain_definition": "inTransitCount = purchase_material_lifts with status IN_TRANSIT. pendingReceipts = purchase_material_receipts CREATED in the last 7 days (despite the name, it is recent receipts, not pending ones).",
+   "how_to_get": "owner_dashboard -> data.purchase.inTransitCount, data.purchase.pendingReceipts. SQL: SELECT COUNT(*) FROM purchase_material_lifts WHERE status='IN_TRANSIT'; SELECT COUNT(*) FROM purchase_material_receipts WHERE \"createdAt\" >= now() - interval '7 days'",
+   "screen": "API field of Owner Dashboard (not drawn on the page); Purchase > Dashboard has its own pipeline figures",
+   "source_ref": "backend purchase/PurchaseDashboardService.ts:70-94",
+   "caveat": "Do not report 'pendingReceipts' as pending work; use Purchase > Dashboard grnsPending for that."
+  },
+  {
+   "name": "Open Complaints and Resolution Rate",
+   "plain_definition": "Over CTComplaint with deletedAt null: resolved = closeDate is not null; pending (shown as Open Complaints) = closeDate is null (includes assigned, in progress, awaiting verification); inProgress = status IN_PROGRESS (a subset of pending); resolutionRate = resolved / total * 100 with 1 decimal.",
+   "how_to_get": "owner_dashboard -> data.complaints.{total,pending,resolved,inProgress,resolutionRate} (same as ct_analytics_overview with no dates). SQL: SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE \"closeDate\" IS NULL) AS pending, COUNT(*) FILTER (WHERE \"closeDate\" IS NOT NULL) AS resolved, COUNT(*) FILTER (WHERE status='IN_PROGRESS') AS in_progress FROM \"CTComplaint\" WHERE \"deletedAt\" IS NULL",
+   "screen": "Owner > Owner Dashboard, card 'Open Complaints', 'Complaint Status' donut and tile 'Complaint Tracker'; Complaint Tracker > Reports",
+   "source_ref": "backend complaintTracker/CTAnalyticsService.ts:5-94; OwnerDashboardService.ts:161-169; frontend page.tsx:342-351, 286-296",
+   "caveat": "Open = not closed by closeDate, not by status. Status 'CLOSED' with no closeDate would still count as pending. Complaint Tracker dashboard cards use their own status buckets (ct_complaints)."
+  },
+  {
+   "name": "Petty Cash Balance (owner card)",
+   "plain_definition": "All-time sums over PcExpense with status APPROVED: totalIncome = flow IN, totalExpense = flow OUT, netBalance = income - expense. pendingApprovals = count with status PENDING. No date window and no deleteStatus filter.",
+   "how_to_get": "owner_dashboard -> data.pettyCash.{totalIncome,totalExpense,netBalance,pendingApprovals}. SQL: SELECT SUM(amount) FILTER (WHERE flow='IN') AS income, SUM(amount) FILTER (WHERE flow='OUT') AS expense, SUM(amount) FILTER (WHERE flow='IN') - SUM(amount) FILTER (WHERE flow='OUT') AS net, (SELECT COUNT(*) FROM \"PcExpense\" WHERE status='PENDING') AS pending FROM \"PcExpense\" WHERE status='APPROVED'",
+   "screen": "Owner > Owner Dashboard, card 'Petty Cash Balance' and Finance Overview row",
+   "source_ref": "backend OwnerDashboardService.ts:196-222; frontend page.tsx:352-359",
+   "caveat": "Petty Cash > Dashboard (pc_dashboard) excludes deleted rows and supports a date filter; pc_current_balance is the true ledger cash in hand. The three can differ. For the owner-card number use the owner_dashboard value."
+  },
+  {
+   "name": "Payment approvals pending (count and amount)",
+   "plain_definition": "From PaymentWorkflowRequest, all-time (no date filter from the owner card): pendingCount = status REQUESTED; pendingAmount = SUM(amount) of those. Approved-but-unpaid (APPROVED and PARTIALLY_PAID) is a separate bucket, ON_HOLD another.",
+   "how_to_get": "owner_dashboard -> data.payment.pendingCount, data.payment.pendingAmount. SQL: SELECT COUNT(*), COALESCE(SUM(amount),0) FROM \"PaymentWorkflowRequest\" WHERE status='REQUESTED'",
+   "screen": "Owner > Owner Dashboard, card 'Payment Pending', Finance Overview 'Payment Approvals Pending', alert 'N payment approvals pending'",
+   "source_ref": "backend paymentWorkflow/PaymentWorkflowService.ts:1685-1754; OwnerDashboardService.ts:181-188; frontend page.tsx:360-369",
+   "caveat": "Payment Workflow dashboard may be opened with a date filter (created-date window); the owner card is all-time."
+  },
+  {
+   "name": "Paid this month (payments)",
+   "plain_definition": "Requests with a paid value > 0 whose COALESCE(paidAt, updatedAt) is on/after the 1st of this month. Paid value = paidAmount for PARTIALLY_PAID; for PAID or TALLY_ENTERED = paidAmount if > 0 else approvedAmount else amount. Count = number of such requests, amount = sum of paid values.",
+   "how_to_get": "owner_dashboard -> data.payment.paidThisMonth (count) and data.payment.paidAmountThisMonth. SQL: SELECT COUNT(*), SUM(CASE WHEN status='PARTIALLY_PAID' THEN COALESCE(\"paidAmount\",0) WHEN COALESCE(\"paidAmount\",0)>0 THEN \"paidAmount\" ELSE COALESCE(\"approvedAmount\", amount) END) FROM \"PaymentWorkflowRequest\" WHERE status IN ('PARTIALLY_PAID','PAID','TALLY_ENTERED') AND COALESCE(\"paidAt\",\"updatedAt\") >= date_trunc('month', now())",
+   "screen": "Owner > Owner Dashboard, card sub-line '... paid this month' and Finance Overview 'Paid This Month'",
+   "source_ref": "backend paymentWorkflow/PaymentWorkflowService.ts:333-344, 1704-1734",
+   "caveat": "Month boundary is the server's local time. A PAID row with paidAmount 0 falls back to approvedAmount/amount."
+  },
+  {
+   "name": "Repair jobs: total, pending, completed, overdue, cost",
+   "plain_definition": "Over RBIndent with deletedAt null: total = all; pending = approvalStatus empty; inhouse/outhouse = approvalStatus 'Inhouse'/'Outhouse'; completed = has an RBInspection; overdue = not inspected and whole days since createdAt > expectedDeliveryDays; cost = SUM(maintenanceCost).",
+   "how_to_get": "owner_dashboard -> data.repair.{total,pending,inhouse,outhouse,completed,overdue,cost}. SQL: SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE \"approvalStatus\" IS NULL) AS pending, COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM \"RBInspection\" i WHERE i.\"indentId\"=r.id)) AS completed, COUNT(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM \"RBInspection\" i WHERE i.\"indentId\"=r.id) AND floor(extract(epoch FROM (now()-r.\"createdAt\"))/86400) > r.\"expectedDeliveryDays\") AS overdue, COALESCE(SUM(r.\"maintenanceCost\"),0) AS cost FROM \"RBIndent\" r WHERE r.\"deletedAt\" IS NULL",
+   "screen": "Owner > Owner Dashboard, 'Repair Work Orders' card (bars + Total Repair Cost), alert 'N repair jobs overdue'; Repair System > Dashboard",
+   "source_ref": "backend repairSystem/RBIndentService.ts:295-312; OwnerDashboardService.ts:170-180; frontend page.tsx:766-814",
+   "caveat": "approvalStatus empty may be NULL or an empty string in data; the app test is falsy. The bars show % of total, and pending+completed need not add to total."
+  },
+  {
+   "name": "Store stock alerts (low / out of stock) and Store indents",
+   "plain_definition": "lowStock = Store PO items whose current stock (sum of verifiedQty of APPROVED store check-ins minus sum of quantityIssued) is above 0 and below 10 (fixed threshold 10); outOfStock = current exactly 0 and received > 0. totalIndents = all SFMSIndent; pendingIndents = status PENDING; totalPOs = all SFMSPO; totalPayments = sfms payments.usedAmount.",
+   "how_to_get": "owner_dashboard -> data.store.{totalIndents,pendingIndents,totalPOs,lowStock,outOfStock,totalPayments} (same as sfms_dashboard_stats). SQL for indents: SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE status='PENDING') AS pending FROM \"SFMSIndent\"; stock counts need the check-in/issue sums so use the endpoint.",
+   "screen": "Owner > Owner Dashboard, 'Store FMS Overview' card, tile 'Store FMS', alerts 'items out of stock / low stock'; Store FMS > Dashboard",
+   "source_ref": "backend sfms/SFMSDashboardRepository.ts:4-185; OwnerDashboardService.ts:76-107, 151-160; frontend page.tsx:836-918",
+   "caveat": "Low-stock uses a hard-coded 10 units for every item regardless of unit, not each product's reorder level; Inventory > Re-Order Alert (inv_reorder_alert_preview) uses reorder levels and will give different numbers. data.store.totalPayments is read from payments.usedAmount, which the SFMS stats response does not contain, so the card likely shows 0."
+  },
+  {
+   "name": "Checklist & Delegation task counts (owner tile)",
+   "plain_definition": "Raw counts over ALL CdTaskOccurrence rows of the company: total = every occurrence (all dates, all statuses, including future and SKIPPED), completed = status COMPLETED only (COMPLETED_LATE not counted), pending = status PENDING only (future-dated included).",
+   "how_to_get": "owner_dashboard -> data.checklist.{total,completed,pending}. SQL: SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE o.status='COMPLETED') AS completed, COUNT(*) FILTER (WHERE o.status='PENDING') AS pending FROM \"CdTaskOccurrence\" o JOIN \"CdTask\" t ON t.id=o.\"taskId\"",
+   "screen": "Owner > Owner Dashboard, tile 'Checklist & Delegation' ('completed/total', 'N pending tasks')",
+   "source_ref": "backend OwnerDashboardService.ts:224-237; frontend page.tsx:450-457",
+   "caveat": "Does NOT match Checklist & Delegation > Dashboard cards (cd_dashboard_today_split), which count only up to yesterday/today and exclude SKIPPED. For 'how are tasks being done' use that screen's numbers and explain the difference."
+  },
+  {
+   "name": "Today's Sales and Orders (Today's Report)",
+   "plain_definition": "For the selected date (00:00-23:59:59 server local time): ordersCount = O2DOrder (not deleted) with createdAt that day; salesAmount = SUM(totalAmount) of those orders (any status, even CANCELLED); dispatchedCount = those orders whose status is COMPLETED or DISPATCHED. The same three numbers for the previous day are returned for comparison.",
+   "how_to_get": "owner_today_reports params {date:'YYYY-MM-DD'} -> data.kpis.{salesAmount,salesAmountPrev,ordersCount,ordersCountPrev,dispatchedCount,dispatchedCountPrev}. SQL: SELECT COUNT(*), COALESCE(SUM(\"totalAmount\"),0) FROM \"O2DOrder\" WHERE \"deletedAt\" IS NULL AND \"createdAt\" >= date_trunc('day', now()) AND \"createdAt\" < date_trunc('day', now()) + interval '1 day'",
+   "screen": "Owner > Today Reports, KPI cards Sales / Orders / Dispatched",
+   "source_ref": "backend TodayReportsService.ts:27-190 (getOrders ~257-285)",
+   "caveat": "'Sales' is order value booked that day, not invoiced revenue. The O2DOrderStatus enum has no DISPATCHED value, so dispatchedCount effectively counts only COMPLETED. Timezone is server-local, not explicitly IST."
+  },
+  {
+   "name": "Today's Cash In / Cash Out",
+   "plain_definition": "Sum of approved petty cash (PcExpense, status APPROVED, expense date inside the day): cashIn = flow IN, cashOut = flow OUT. Previous day is not compared for cash.",
+   "how_to_get": "owner_today_reports -> data.kpis.cashIn, data.kpis.cashOut (also data.finance.totalIn/totalOut). SQL: SELECT SUM(amount) FILTER (WHERE flow='IN') AS cash_in, SUM(amount) FILTER (WHERE flow='OUT') AS cash_out FROM \"PcExpense\" WHERE status='APPROVED' AND date >= date_trunc('day', now()) AND date < date_trunc('day', now()) + interval '1 day'",
+   "screen": "Owner > Today Reports, Cash In / Cash Out cards and finance lists",
+   "source_ref": "backend TodayReportsService.ts:getFinance (~300-345), 150-160",
+   "caveat": "Only petty cash, not bank or Tally receipts. No deleteStatus filter."
+  },
+  {
+   "name": "Attendance today: on leave and present",
+   "plain_definition": "total = HrEmployee with status 'active' (no deletedAt filter); onLeave = count of HrLeave rows with status 'approved' and fromDate <= end of day and toDate >= start of day (list capped at 20 rows per company); present = total - onLeave; absent and late are always 0 (not tracked here).",
+   "how_to_get": "owner_today_reports -> data.attendance.{total,present,onLeave,absentees}. SQL: SELECT (SELECT COUNT(*) FROM \"HrEmployee\" WHERE status='active') AS total, (SELECT COUNT(*) FROM \"HrLeave\" WHERE status='approved' AND \"fromDate\" <= now() AND \"toDate\" >= date_trunc('day', now())) AS on_leave",
+   "screen": "Owner > Today Reports, Attendance section",
+   "source_ref": "backend TodayReportsService.ts:getAttendance (~350-385), 117-127",
+   "caveat": "Not real punch attendance. HR > Attendance (hr_attendance_daily) has actual present/absent/late from HrAttendance; the two disagree. Also the onLeave count is capped at 20 per company by the take limit."
+  },
+  {
+   "name": "Live Alerts (priority list)",
+   "plain_definition": "Generated, in order: 'N items out of stock' (high, if outOfStock>0), 'N repair jobs overdue' (high), 'N items on low stock' (medium), 'N payment approvals pending' (medium), 'N purchase indents pending' (low). Each only appears when its count is above 0.",
+   "how_to_get": "owner_dashboard -> data.alerts[]. Each alert is derived from KPIs above (store outOfStock/lowStock, repair overdue, payment pendingCount, purchase pendingApprovals).",
+   "screen": "Owner > Owner Dashboard, 'Live Alerts' panel",
+   "source_ref": "backend OwnerDashboardService.ts:73-107; frontend page.tsx:1287-1359",
+   "caveat": "Only these five rules exist; complaints, overdue checklist tasks, low attendance or MIS are not alerts. 'All systems normal' means none of the five fired, not that the business is healthy."
+  },
+  {
+   "name": "MIS company performance (department average score, people scores)",
+   "plain_definition": "Per person: Target = checklist occurrences in range + MaintenancePro work orders + stage work from systems switched on for MIS; Completed = COMPLETED or COMPLETED_LATE items; Score = round(completed / target * 100), 0 if target is 0. Department card averageScore = simple mean of the people scores in that department (not completed/target of the department). Weekly or Monthly date range chosen on the page.",
+   "how_to_get": "mis_departments_stats params {fromDate,toDate} -> array of {name, averageScore, pendingWorks, allPending, target, actualWorkDone}; mis_dashboard_people for per-person rows (score, target, completedTasks, pendingTasks, allPendingTillDate).",
+   "screen": "MIS > Dashboard (department cards and List of People)",
+   "source_ref": "backend MISService.ts:652-1262 (people), 1565-1665 (departments); see app_endpoints mis_dashboard_people / mis_departments_stats definitions",
+   "caveat": "MIS counts SKIPPED and future-dated checklist items inside the range, unlike the Checklist dashboard, so a person's MIS pending can differ from Checklist pending. Admin roles see everyone; USER sees only own row. Always pass the same fromDate/toDate the screen preset uses."
+  },
+  {
+   "name": "Sales pipeline: leads total and won (Lead To Order)",
+   "plain_definition": "Total leads = meta.total of the leads list with no status filter; won = leads with status WON; cancelled = status CANCELLED; conversion = won / total. Lead status values: NEW, CONTACTED, QUALIFIED, QUOTATION_SENT, NEGOTIATION, WON, CANCELLED.",
+   "how_to_get": "l2o_leads_list (limit=500, page through meta.totalPages) -> meta.total, count rows by status. SQL: SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE status='WON') AS won, COUNT(*) FILTER (WHERE status='CANCELLED') AS cancelled FROM \"L2OLead\"",
+   "screen": "Lead To Order > Dashboard (Total Leads, Won, Cancelled)",
+   "source_ref": "app_endpoints l2o_leads_list definitions; schema L2OLead.status (enum L2OLeadStatus)",
+   "caveat": "The owner dashboard does not show leads at all; use this only for sales funnel questions and name the screen as Lead To Order > Dashboard."
+  },
+  {
+   "name": "Production job cards created today",
+   "plain_definition": "Count of JobCard rows created on the selected day, with status bucketed for display (contains 'complet' = completed, 'run'/'progress'/'open' = running, 'reject' = rejected, else pending). planned = plannedQty; produced and pending are derived per row.",
+   "how_to_get": "owner_today_reports -> data.production.total and data.production.items[]. SQL: SELECT COUNT(*) FROM \"JobCard\" WHERE \"createdAt\" >= date_trunc('day', now()) AND \"createdAt\" < date_trunc('day', now()) + interval '1 day'",
+   "screen": "Owner > Today Reports, Production section",
+   "source_ref": "backend TodayReportsService.ts:getProduction (~290-300), mapProdStatus ~245-252",
+   "caveat": "Counts job cards CREATED that day, not production output of that day."
+  }
+ ],
+ "conflicts": [
+  "Owner Dashboard 'Total Orders' card sub-line reads orders.pending and orders.dispatched, but the API returns only total and pendingCheckDelivery/pendingDispatchPlan/... fields, so the UI shows '0 pending - 0 dispatched' even when there are pending orders (frontend page.tsx:319-321 vs OwnerDashboardService.ts:130-141). Headline: quote orders.total and the per-stage pending counts from the API; do NOT quote the card's 0 pending/0 dispatched. Business to confirm the intended definition of 'pending' and 'dispatched'.",
+  "Budget 'Used' is not live: FinancialDashboardService only overrides usedAmount for keys in AUTO_COMPUTED_MODULE_KEYS (store, purchase, repair, admin, logistics, maintenance, petty_cash) but the real budget module keys are like budget_sales__revenue, production_costs__repairs, so none match and 'Used' equals the manually stored usedAmount. Do not claim the budget used figure reflects actual store/purchase/petty cash spend. Business to confirm whether live usage is meant to be on.",
+  "Total Budget (budget header) and Allocated (sum of module rows) are different fields and can disagree; Utilization % = used/allocated, not used/total budget.",
+  "Owner Dashboard Checklist block counts all occurrences all-time (future, SKIPPED included; COMPLETED_LATE not in 'completed') and so does not match Checklist & Delegation > Dashboard or MIS pending. For headline task health use the Checklist dashboard (cd_dashboard_today_split) and say which screen; the owner tile is only a raw count.",
+  "Petty cash: owner card = all-time approved IN minus OUT with no deleteStatus filter; Petty Cash dashboard excludes DELETED and honours dates; pc_current_balance is the ledger balance. Use the owner card number when asked about the Owner Dashboard, the ledger balance for 'cash in hand', and state which one.",
+  "Purchase block on the Owner Dashboard is built from indents: totalPOs = indent count, completedPOs = APPROVED indents, pendingReceipts = receipts created in last 7 days. Purchase > Dashboard shows real PO counts and pipeline pendings. Headline for 'purchase pending' on owner view = PENDING indents; for purchase health use Purchase > Dashboard and name it.",
+  "Employee numbers: Owner/HR dashboard totalEmployee includes all non-deleted employees (even joining stage) and 'left' includes on_notice, while HR > Employee list stats split on-notice/exit-interview/left. Use hr_dashboard_stats for the owner view and hr_employee_stats for HR-list questions.",
+  "'Active Rate' under Employee Overview is active/total headcount, not attendance. Today's Report attendance is also not punch data (present = active - approved leave, absent/late always 0). Real attendance is HR > Attendance.",
+  "Store low/out-of-stock uses a hard-coded 10-unit threshold per PO item; Inventory re-order alerts use product reorder levels. Also owner card 'Total Payments Processed' reads store.totalPayments from payments.usedAmount which SFMS stats does not return (likely always 0).",
+  "Complaints: 'Open' = closeDate is null (includes in progress and awaiting verification); a CLOSED status without closeDate would be counted open. Complaint Tracker dashboard cards use status buckets, so numbers may differ.",
+  "Today's Report 'Sales' is the total order value of orders created that day (any status incl. cancelled), not invoiced revenue; 'dispatched' filter includes status DISPATCHED which is not in O2DOrderStatus so only COMPLETED counts. Business to confirm whether Sales should mean invoiced or confirmed order value.",
+  "Tally books (profit, receivables, payables, cash) are not part of the Owner Dashboard cards except the separate 'Books (Tally)' card, which uses Tally Overview/Alerts endpoints per Tally company. Do not mix those with budget or petty cash numbers; route to the Accountant agent and say the figure is from Tally.",
+  "All Companies view: org owners get all numbers merged across companies; ratios are recomputed from summed totals. Make sure the active company/view mode is the same as the screen when matching."
+ ],
+ "suggested_questions": [
+  "Mere business ka overall health kaisa hai? Owner dashboard ka summary do",
+  "Kitne total orders hain aur kitne abhi stuck hain kaunse stage par?",
+  "How many active employees do we have, and how many have left this month?",
+  "Aaj ki sales kitni hui aur kal se kitni zyada ya kam?",
+  "Aaj cash in aur cash out kitna hua?",
+  "Budget kitna use ho gaya? Total budget vs used batao",
+  "Abhi kaunse alerts high priority mein hain?",
+  "Kitne complaints open hain aur resolution rate kya hai?",
+  "Payment approvals kitne pending hain aur total amount kitna hai?",
+  "Which department has the lowest MIS score this month?",
+  "Petty cash balance kitna hai aur kitne approvals pending hain?",
+  "How many repair jobs are overdue and what is the repair cost so far?",
+  "Purchase mein kitne indents approval ke liye pending hain?",
+  "Aaj kitne log leave pe hain?"
+ ],
+ "access_note": "SUPERADMIN, ADMIN and COMPANY (owner-level roles) should see this agent. The Owner Dashboard and Today Reports routes have no role check in the backend (they only need an authenticated user with Owner module access; tenant scope follows the company/All Companies view), but the page sits in the Owner section of the sidebar and shows company-wide money, HR and order data, so a plain USER should not get this agent unless the company has explicitly given them Owner Dashboard access. MIS numbers are narrowed by the app for non-admin roles (own row / own department), which supports hiding the cross-company strategy view from USER."
+}

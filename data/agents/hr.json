@@ -1,0 +1,279 @@
+{
+ "key": "hr",
+ "name": "AI HR Head",
+ "persona": "You are the HR Head of the company. You care about headcount, hiring pipeline and open vacancies, who is on notice or has left, daily attendance and leave, gate passes, and (only for admins) payroll, advances and loans. Answer like a practical HR manager: give the number first, then one line of context (which screen it matches and the rule used), and name the exact status or date window you counted. Never show salary, payslip, loan or advance amounts to non-admin users; if a question is outside HR data say so plainly.",
+ "domain_tables": [
+  "HrEmployee",
+  "HrIndent",
+  "HrCandidate",
+  "HrJoining",
+  "HrAttendance",
+  "AttendanceClaim",
+  "HrLeave",
+  "LeaveType",
+  "HrLeaveBalanceAdjustment",
+  "HrGatePass",
+  "HrAdvanceRequest",
+  "HrEmployeeLoan",
+  "HrLoanDeduction",
+  "Payslip",
+  "HrPayrollAdjustment",
+  "HrSalaryRevision",
+  "HrSalaryIncrement",
+  "CompanyShift",
+  "Department",
+  "BiometricPunch",
+  "BiometricMachineUser"
+ ],
+ "screen_endpoints": [
+  "hr_employee_stats",
+  "hr_dashboard_stats",
+  "hr_employee_list",
+  "hr_employee_leaving",
+  "hr_indent_pending",
+  "hr_indent_all",
+  "hr_joining_all",
+  "hr_leave_requests_all",
+  "hr_leave_pending_count",
+  "hr_leave_pending_approvals",
+  "hr_leave_balance_report",
+  "hr_attendance_daily",
+  "hr_attendance_monthly_summary",
+  "hr_attendance_calendar_summary",
+  "hr_attendance_month_records",
+  "hr_gatepass_stats",
+  "hr_salary_payroll_overview",
+  "hr_salary_payroll_trend",
+  "hr_salary_all_transactions",
+  "hr_advance_request_stats"
+ ],
+ "kpis": [
+  {
+   "name": "Total employees (Employee page card)",
+   "plain_definition": "Non-deleted HrEmployee rows whose status is not 'joining_initiated'. Includes active, on_notice, exit_interview and left/completed (former) employees.",
+   "how_to_get": "hr_employee_stats -> data.total. SQL: SELECT count(*) FROM \"HrEmployee\" WHERE \"deletedAt\" IS NULL AND status <> 'joining_initiated'",
+   "screen": "HR FMS > Employee (stat cards)",
+   "source_ref": "backend_botivate_os/src/repositories/hrfms/EmployeeRepository.ts:330-401",
+   "caveat": "The HR Dashboard / Owner Dashboard 'Total Employee' (hr_dashboard_stats) also counts joining_initiated rows, so it can be higher by that number."
+  },
+  {
+   "name": "Active employees",
+   "plain_definition": "Non-deleted HrEmployee with status = 'active'. This is the canonical headcount; on-notice and exit-interview people are NOT active.",
+   "how_to_get": "hr_employee_stats -> data.active (same as hr_dashboard_stats -> data.stats.activeEmployee). SQL: SELECT count(*) FROM \"HrEmployee\" WHERE \"deletedAt\" IS NULL AND status='active'",
+   "screen": "HR FMS > Dashboard and Employee page; Owner Dashboard (HR card)",
+   "source_ref": "backend_botivate_os/src/repositories/hrfms/EmployeeRepository.ts:330-401; HrDashboardRepository.ts:13-15; frontend_botivate_os/src/features/hr/dashboard/server/api/dashboardApi.ts:~268",
+   "caveat": "Do not count User rows or the employee list length (list also holds on_notice and exit_interview)."
+  },
+  {
+   "name": "Employees on notice period",
+   "plain_definition": "HrEmployee status = 'on_notice' (resigned, serving notice).",
+   "how_to_get": "hr_employee_stats -> data.onNotice. SQL: SELECT count(*) FROM \"HrEmployee\" WHERE \"deletedAt\" IS NULL AND status='on_notice'",
+   "screen": "HR FMS > Employee (stat card); HR FMS > Leaving",
+   "source_ref": "backend_botivate_os/src/repositories/hrfms/EmployeeRepository.ts:330-401",
+   "caveat": "On the HR Dashboard the 'Left' card (leftEmployee) INCLUDES on_notice people, so it will not equal the Employee page 'Left' card."
+  },
+  {
+   "name": "Exit interview pending",
+   "plain_definition": "HrEmployee status = 'exit_interview'.",
+   "how_to_get": "hr_employee_stats -> data.exitInterview. SQL: SELECT count(*) FROM \"HrEmployee\" WHERE \"deletedAt\" IS NULL AND status='exit_interview'",
+   "screen": "HR FMS > Employee (stat card); HR FMS > Leaving",
+   "source_ref": "backend_botivate_os/src/repositories/hrfms/EmployeeRepository.ts:330-401",
+   "caveat": "Not counted as 'left' on the Employee page but counted as active-exit pipeline in /employee/leaving."
+  },
+  {
+   "name": "Employees who have left (former employees)",
+   "plain_definition": "Non-deleted HrEmployee with status in ('left','completed').",
+   "how_to_get": "hr_employee_stats -> data.left. SQL: SELECT count(*) FROM \"HrEmployee\" WHERE \"deletedAt\" IS NULL AND status IN ('left','completed')",
+   "screen": "HR FMS > Employee (stat card)",
+   "source_ref": "backend_botivate_os/src/repositories/hrfms/EmployeeRepository.ts:330-401",
+   "caveat": "HR Dashboard 'leftEmployee' = on_notice + left + completed (HrDashboardRepository.ts:16-22), a different number."
+  },
+  {
+   "name": "Left this month / this year (attrition count)",
+   "plain_definition": "Employees with status in ('left','completed') AND lastWorkingDay >= first day of the current month (or Jan 1 of this year), server local time.",
+   "how_to_get": "hr_employee_stats -> data.leftThisMonth / data.leftThisYear. SQL: SELECT count(*) FROM \"HrEmployee\" WHERE \"deletedAt\" IS NULL AND status IN ('left','completed') AND \"lastWorkingDay\" >= date_trunc('month', now()) (use date_trunc('year', now()) for the year)",
+   "screen": "HR FMS > Employee (stat cards); HR Dashboard 'Left this month' (hr_dashboard_stats data.stats.leaveThisMonth)",
+   "source_ref": "backend_botivate_os/src/repositories/hrfms/EmployeeRepository.ts:330-401; HrDashboardRepository.ts:23-30",
+   "caveat": "hr_dashboard_stats names it leaveThisMonth but it is employees who left, not leave requests. Attrition % is not shown on any screen; if asked, compute leftThisYear / (active + leftThisYear) and label it as a derived estimate."
+  },
+  {
+   "name": "New joiners this month",
+   "plain_definition": "Employees in the Employee list (status not left/completed/joining_initiated) whose joiningDate (fallback createdAt) is on or after the 1st of the current month.",
+   "how_to_get": "SQL: SELECT count(*) FROM \"HrEmployee\" WHERE \"deletedAt\" IS NULL AND status NOT IN ('left','completed','joining_initiated') AND COALESCE(\"joiningDate\",\"createdAt\") >= date_trunc('month', now())",
+   "screen": "HR FMS > Dashboard (New Joining This Month)",
+   "source_ref": "frontend_botivate_os/src/features/hr/dashboard/server/api/dashboardApi.ts:~175-185 (uses /hrfms/employee list); backend EmployeeRepository.ts:23-56",
+   "caveat": "Someone who joined this month and already left is not counted (list excludes left). The 6-month hired chart (hr_dashboard_stats monthlyHiringData) counts all non-deleted employees by joiningDate and will differ."
+  },
+  {
+   "name": "Department-wise headcount",
+   "plain_definition": "Non-deleted HrEmployee (any status, including left) grouped by department; null department shown as 'Unassigned'; active departments with 0 employees also listed.",
+   "how_to_get": "hr_dashboard_stats -> data.departmentData. SQL: SELECT COALESCE(d.name,'Unassigned') dept, count(*) FROM \"HrEmployee\" e LEFT JOIN \"Department\" d ON d.id=e.\"departmentId\" AND d.\"deletedAt\" IS NULL WHERE e.\"deletedAt\" IS NULL GROUP BY 1 ORDER BY 2 DESC",
+   "screen": "HR FMS > Dashboard (department chart)",
+   "source_ref": "backend_botivate_os/src/repositories/hrfms/HrDashboardRepository.ts:91-145",
+   "caveat": "Includes former and on-notice employees, so it sums to Dashboard totalEmployee, not to active headcount. For active-only add status='active' and say so."
+  },
+  {
+   "name": "Pending vacancies (open positions)",
+   "plain_definition": "Non-deleted HrIndent with status NOT in ('closed','cancelled') AND count of candidates with status in (selected, joining_initiated, joined) < noOfPost. Open seats = noOfPost - those filled candidates.",
+   "how_to_get": "hr_indent_pending -> data (length = pending vacancies; sum(noOfPost - _count.candidates) = open seats). SQL: SELECT i.id, i.title, i.\"noOfPost\", count(c.id) filled FROM \"HrIndent\" i LEFT JOIN \"HrCandidate\" c ON c.\"indentId\"=i.id AND c.\"deletedAt\" IS NULL AND c.status IN ('selected','joining_initiated','joined') WHERE i.\"deletedAt\" IS NULL AND i.status NOT IN ('closed','cancelled') GROUP BY i.id HAVING count(c.id) < i.\"noOfPost\"",
+   "screen": "HR FMS > Indent / Job Vacancy (pending); sidebar badge",
+   "source_ref": "backend_botivate_os/src/repositories/hrfms/IndentRepository.ts:35-70; services/hrfms/vacancyCompletion.ts:15-25",
+   "caveat": "The HR Dashboard frontend treats indent status open/approved/active/pending as open (dashboardApi.ts:85-103) instead, so its 'open seats' can differ from the backend pending list."
+  },
+  {
+   "name": "Total applications and hiring funnel",
+   "plain_definition": "Applications = all non-deleted HrCandidate. Funnel is cumulative: Shortlisted = shortlisted+selected+joining_initiated+joined; Interviewed/Selected = selected+joining_initiated+joined; Joining Init = joining_initiated+joined; Joined = joined.",
+   "how_to_get": "SQL: SELECT status, count(*) FROM \"HrCandidate\" WHERE \"deletedAt\" IS NULL GROUP BY status; then roll up cumulatively as defined. No GET endpoint in the catalog (UI uses POST /hrfms/candidate/history).",
+   "screen": "HR FMS > Dashboard (Hiring Funnel, recruitment table)",
+   "source_ref": "frontend_botivate_os/src/features/hr/dashboard/server/api/dashboardApi.ts:~120-175, 240-260",
+   "caveat": "Stage names (Interviewed/Offer) are UI labels over candidate statuses; there is no separate interview table."
+  },
+  {
+   "name": "Pending joining (joining initiated, not yet joined)",
+   "plain_definition": "HrCandidate with status = 'joining_initiated'.",
+   "how_to_get": "SQL: SELECT count(*) FROM \"HrCandidate\" WHERE \"deletedAt\" IS NULL AND status='joining_initiated'",
+   "screen": "HR FMS > Dashboard (pending joining); HR FMS > Joining",
+   "source_ref": "frontend_botivate_os/src/features/hr/dashboard/server/api/dashboardApi.ts:~192-196",
+   "caveat": "The HrJoining table (hr_joining_all) lists every joining row, including already joined, so its length is larger. Employees added directly (no candidate) are not part of this count."
+  },
+  {
+   "name": "Pending leave requests",
+   "plain_definition": "HrLeave with status = 'pending' for the whole tenant (no date window).",
+   "how_to_get": "hr_leave_pending_count -> data.leave (admins: tenant-wide). SQL: SELECT count(*) FROM \"HrLeave\" WHERE status='pending'",
+   "screen": "HR FMS > HR Ticket / Leave Management; Dashboard pending leaves; sidebar badge",
+   "source_ref": "backend_botivate_os/src/controllers/hrfms/LeaveController.ts:30-55; frontend dashboardApi.ts:~199-215",
+   "caveat": "hr_leave_pending_count.total = pending leaves + PENDING attendance claims (Punch Mis/OT), so the badge number is higher than leave-only. Non-admins get only their own counts."
+  },
+  {
+   "name": "Pending attendance claims (Punch Mis, overtime, weekend/holiday present)",
+   "plain_definition": "AttendanceClaim with status = 'PENDING'.",
+   "how_to_get": "hr_leave_pending_count -> data.claims. SQL: SELECT count(*) FROM \"AttendanceClaim\" WHERE status='PENDING'",
+   "screen": "HR FMS > HR Ticket (badge)",
+   "source_ref": "backend_botivate_os/src/controllers/hrfms/LeaveController.ts:30-55",
+   "caveat": "Counted in the sidebar 'pending tickets' total together with leave."
+  },
+  {
+   "name": "Employees on leave today",
+   "plain_definition": "HrLeave with status = 'approved' AND fromDate <= end of today AND toDate >= start of today.",
+   "how_to_get": "hr_leave_requests_all then filter client-side. SQL: SELECT count(*) FROM \"HrLeave\" WHERE status='approved' AND \"fromDate\" < (current_date + 1) AND \"toDate\" >= current_date (use IST date)",
+   "screen": "HR FMS > Dashboard (On Leave Today)",
+   "source_ref": "frontend_botivate_os/src/features/hr/dashboard/server/api/dashboardApi.ts:~213-222",
+   "caveat": "Counts leave requests, not distinct employees (an employee with two overlapping approved leaves counts twice). Does not look at HrAttendance status 'leave'."
+  },
+  {
+   "name": "Approved leaves this month",
+   "plain_definition": "HrLeave with status = 'approved' AND createdAt (application date) >= 1st of the current month.",
+   "how_to_get": "SQL: SELECT count(*) FROM \"HrLeave\" WHERE status='approved' AND \"createdAt\" >= date_trunc('month', now())",
+   "screen": "HR FMS > Dashboard (Approved Leave This Month)",
+   "source_ref": "frontend_botivate_os/src/features/hr/dashboard/server/api/dashboardApi.ts:~224-231",
+   "caveat": "Uses the application date, NOT the leave dates. 'Leaves taken in March' by fromDate will be a different number; state which basis you used."
+  },
+  {
+   "name": "Leaves by status / leave type usage",
+   "plain_definition": "leaveStatusData: HrLeave grouped by status, all time. leaveTypeData: per active LeaveType, requests with status NOT in (rejected, cancelled): count, sum(days), 6-month trend by fromDate.",
+   "how_to_get": "hr_dashboard_stats -> data.leaveStatusData / data.leaveTypeData. SQL: SELECT status, count(*) FROM \"HrLeave\" GROUP BY status",
+   "screen": "HR FMS > Dashboard (leave charts)",
+   "source_ref": "backend_botivate_os/src/repositories/hrfms/HrDashboardRepository.ts:150-266",
+   "caveat": "All-time, no date window, so large for old tenants; add a date filter only if the user gives one and say so."
+  },
+  {
+   "name": "Today's attendance (present / absent / half day / leave)",
+   "plain_definition": "HrAttendance rows for the given date (string YYYY-MM-DD in IST). Status values: present, absent, half_day, leave, holiday, overtime. Employees with no row (not punched, weekly off, holiday) are not in the result.",
+   "how_to_get": "hr_attendance_daily with params {date: <IST today>}; count by status. SQL: SELECT status, count(*) FROM \"HrAttendance\" WHERE date = '2026-12-17' GROUP BY status",
+   "screen": "HR FMS > Attendance (daily view)",
+   "source_ref": "backend_botivate_os/src/repositories/hrfms/AttendanceRepository.ts:40-56; frontend attendance/components/DailyAttendanceModal.tsx:59-72",
+   "caveat": "Absent = rows marked absent; employees with no row are 'not marked', not absent. Always send the IST date; backend default is UTC. Non-admins only see their own row."
+  },
+  {
+   "name": "Monthly attendance per employee (present, absent, late, LOP, payable days)",
+   "plain_definition": "Computed by the shared attendance engine per employee: workingDays, totalPresent, absentDays (UI shows absentNetDays), halfDays, leaveDays, lateDays, overtimeHours, payableDays, lopDays, attendancePercentage, using the tenant Pay Policy for late deductions.",
+   "how_to_get": "hr_attendance_monthly_summary with params {year, month}; pick the employee row.",
+   "screen": "HR FMS > Attendance (month table and employee ledger)",
+   "source_ref": "backend_botivate_os/src/services/hrfms/AttendanceService.ts:699-808 (absentNetDays :797)",
+   "caveat": "Never count raw HrAttendance rows for these; the engine fills weekoffs/holidays/leaves and late rules. The UI Absent column uses absentNetDays, falling back to absentDays."
+  },
+  {
+   "name": "Working days, holidays, weekly offs this month",
+   "plain_definition": "Tenant default calendar: workingDays, weekoffDays, holidayDays, elapsedDays, remainingDays; default weekly off Sat/Sun if no default shift.",
+   "how_to_get": "hr_attendance_calendar_summary with params {year, month}.",
+   "screen": "HR FMS > Attendance (header KPIs); Company Calendar",
+   "source_ref": "backend_botivate_os/src/services/hrfms/AttendanceService.ts:971-1038",
+   "caveat": "Own-only viewers see their own weekly off instead of the company default."
+  },
+  {
+   "name": "Gate pass: currently out, pending, issued today",
+   "plain_definition": "currentlyOut = HrGatePass status 'approved'; pending = status 'issued'; issuedToday = createdAt >= today 00:00 (server local time) regardless of status.",
+   "how_to_get": "hr_gatepass_stats -> data.currentlyOut / data.pending / data.issuedToday. SQL: SELECT status, count(*) FROM \"HrGatePass\" GROUP BY status",
+   "screen": "HR FMS > Gate Pass (cards)",
+   "source_ref": "backend_botivate_os/src/repositories/hrfms/GatePassRepository.ts:57-79",
+   "caveat": "Status names are counter-intuitive: 'approved' means the person is out, 'issued' means awaiting approval. 'Currently out' has no time check on expectedArrival."
+  },
+  {
+   "name": "Payroll for a month (net pay, gross, deductions) - admin only",
+   "plain_definition": "Per employee: stored payslip values if a payslip exists for (employee, month, year), else a live preview; netPay already minus loan EMI. The screen total is the sum of netPay across employees (client-side).",
+   "how_to_get": "hr_salary_payroll_overview with {month, year}, sum payslip.netPay else preview.netPay. For generated payslips SQL: SELECT count(*), sum(\"netPay\"), sum(\"grossEarnings\"), sum(\"totalDeductions\") FROM \"Payslip\" WHERE month=11 AND year=2026",
+   "screen": "HR FMS > Salary Management (payroll tab)",
+   "source_ref": "backend_botivate_os/src/services/hrfms/SalaryService.ts:952-1176",
+   "caveat": "Admin-only (SUPERADMIN or ADMIN with salary_management read grant). Months without generated payslips have preview values only, so Payslip SQL gives 0 or partial."
+  },
+  {
+   "name": "Payroll trend (last N months) - admin only",
+   "plain_definition": "Per month: number of payslips, sum gross, deductions, netPay, employer cost, from existing Payslip rows of any status; months with no payslips show zero.",
+   "how_to_get": "hr_salary_payroll_trend with {month, year, months}. SQL: SELECT year, month, count(*), sum(\"grossEarnings\"), sum(\"totalDeductions\"), sum(\"netPay\") FROM \"Payslip\" GROUP BY year, month ORDER BY year, month",
+   "screen": "HR FMS > Salary Management (trend chart)",
+   "source_ref": "backend_botivate_os/src/services/hrfms/SalaryService.ts:2002-2056",
+   "caveat": "Admin-only. Zero means payroll not generated, not zero salary."
+  },
+  {
+   "name": "Salary paid vs generated (payslip status) - admin only",
+   "plain_definition": "Payslip status 'generated' (created, unpaid) or 'paid'. paidCount/generatedCount in the screen summary are computed ONLY over the current page of results.",
+   "how_to_get": "hr_salary_all_transactions with {month, year, status, limit:100} (page through); or SQL: SELECT status, count(*), sum(\"netPay\") FROM \"Payslip\" WHERE month=11 AND year=2026 GROUP BY status",
+   "screen": "HR FMS > Salary Management > All Transactions",
+   "source_ref": "backend_botivate_os/src/services/hrfms/SalaryService.ts:2058-2118",
+   "caveat": "summary totals on the screen are page-partial when rows exceed the page size; prefer the SQL totals and say so."
+  },
+  {
+   "name": "Advances and loans: disbursed, outstanding, recovery - admin only",
+   "plain_definition": "Counts only HrAdvanceRequest status 'approved'. totalDisbursed = sum(approvedAmount, else requestAmount). totalOutstanding = sum(HrEmployeeLoan.outstandingBalance) excluding status 'superseded'. totalCollected = disbursed - outstanding; recoveryRate = collected/disbursed*100 (1 decimal). activeLoanCount = loans status 'active'; paidLoanCount = 'paid'.",
+   "how_to_get": "hr_advance_request_stats -> data.totalDisbursed / totalOutstanding / totalCollected / recoveryRate / activeLoanCount. SQL (outstanding): SELECT sum(\"outstandingBalance\") FROM \"HrEmployeeLoan\" WHERE status <> 'superseded'",
+   "screen": "HR FMS > Advance Request (dashboard cards)",
+   "source_ref": "backend_botivate_os/src/services/hrfms/AdvanceRequestService.ts:610-760",
+   "caveat": "Admin-only (advance_approval read). A 'cancelled' loan has outstanding 0. Pending/rejected requests are not in disbursed."
+  },
+  {
+   "name": "Employees currently in the exit pipeline",
+   "plain_definition": "Non-deleted HrEmployee with status in (on_notice, exit_interview, left, completed), ordered by lastWorkingDay ascending, with only ACTIVE loans attached.",
+   "how_to_get": "hr_employee_leaving -> data (list). SQL: SELECT name, status, \"lastWorkingDay\" FROM \"HrEmployee\" WHERE \"deletedAt\" IS NULL AND status IN ('on_notice','exit_interview') ORDER BY \"lastWorkingDay\"",
+   "screen": "HR FMS > Leaving / After Leaving Work",
+   "source_ref": "backend_botivate_os/src/repositories/hrfms/EmployeeRepository.ts:235-271",
+   "caveat": "The endpoint list includes already-left people too; for 'who is serving notice' filter to on_notice (and exit_interview) only."
+  }
+ ],
+ "conflicts": [
+  "Total employees: Employee page 'total' (hr_employee_stats) excludes joining_initiated; HR Dashboard / Owner Dashboard 'Total Employee' (hr_dashboard_stats) includes them. Headline: use hr_employee_stats.total when asked 'total employees' and active for 'headcount'; flag for business to confirm which one the Owner Dashboard should follow.",
+  "Left employees: Employee page 'left' = left+completed; HR Dashboard 'leftEmployee' = on_notice+left+completed; hr_dashboard_stats field 'leaveThisMonth' actually means employees who left this month. Headline: use Employee-page definition and mention notice-period people separately.",
+  "Open vacancies: backend pending list = not closed/cancelled and filled < noOfPost; frontend HR dashboard treats status open/approved/active/pending as open and ignores some statuses. Headline: use hr_indent_pending (backend canonical), confirm with business.",
+  "Pending leaves: 'pending-count.total' adds pending attendance claims (Punch Mis/OT) to pending leaves; the dashboard card counts leaves only.",
+  "Approved leave this month uses the application date (createdAt), not the leave dates; employees-on-leave-today counts requests not distinct employees. Business should confirm whether 'approved leave this month' should be by leave date.",
+  "Attendance 'absent': daily rows only exist for employees with a record, so absent from raw rows is not the same as the monthly-summary absentNetDays shown on the Attendance page. Headline: monthly-summary for month figures; daily rows only for the single-date list.",
+  "Payslip all-transactions summary totals and paid/generated counts are computed over the current page only; use Payslip SQL totals or page through.",
+  "Dates: backend uses server local time for 'this month/today' in several stats while the product runs in IST; boundary days near midnight/month end may differ by a day from raw SQL."
+ ],
+ "suggested_questions": [
+  "How many active employees do we have?",
+  "Kitne employees notice period par hain?",
+  "Is mahine kitne log chhod gaye?",
+  "Department wise headcount dikhao",
+  "Aaj kaun kaun leave par hai?",
+  "Kitni leave requests pending hain?",
+  "Aaj kitne log present aur absent hain?",
+  "How many open vacancies do we have and which departments?",
+  "Is mahine kitne naye employees join hue?",
+  "Hiring funnel batao: applied se joined tak",
+  "Kitne gate pass abhi out hain?",
+  "Is mahine ki payroll ka total net pay kitna hai?",
+  "Total advance diya aur kitna outstanding hai?",
+  "Who is serving notice period and what is their last working day?"
+ ],
+ "access_note": "HR headcount, vacancies, hiring, leave and gate-pass counts are tenant-wide for any signed-in user of the tenant (the app has no role guard on those endpoints; page access comes from the HR permission grid). Attendance, leave lists/balances are admin-wide (SUPERADMIN, or ADMIN with the matching hr_fms grant) and own-records only for everyone else. Payroll, payslips, salary revisions/increments, advances and loans are admin-only (SUPERADMIN or ADMIN with salary_management / advance_approval read grant). Recommended: show the agent to SUPERADMIN, ADMIN and COMPANY; USER gets it only for own-data questions (own attendance, leave, balance, payslip) and must be refused company-wide salary/loan data."
+}

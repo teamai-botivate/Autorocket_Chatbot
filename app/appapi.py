@@ -15,7 +15,9 @@ import httpx
 from .config import ROOT, get_settings
 
 MAX_CHARS = 24000
-_PATH_OK = re.compile(r"^/[A-Za-z0-9_\-/]+$")
+_PATH_OK = re.compile(r"^/[A-Za-z0-9_\-/{}]+$")
+_PP_OK = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
+_PH = re.compile(r"\{([A-Za-z0-9_]+)\}")
 
 
 @lru_cache
@@ -32,20 +34,23 @@ def registry() -> dict[str, dict]:
     return out
 
 
-def catalog_text() -> str:
-    """Compact catalog for the system prompt."""
+def catalog_text(allowed: "frozenset[str] | None" = None) -> str:
+    """Compact catalog for the system prompt (optionally only an agent's endpoints)."""
     lines = []
     for k, e in sorted(registry().items()):
+        if allowed is not None and k not in allowed:
+            continue
         params = ", ".join(f"{p['name']}{'*' if p.get('required') else ''}" for p in e.get("params", []))
-        lines.append(f"{k} — {e.get('title','')}. Use for: {str(e.get('use_when',''))[:140]} Params: {params or 'none'}")
+        pp = _PH.findall(e["path"])
+        lines.append(f"{k} — {e.get('title','')}. Use for: {str(e.get('use_when',''))[:140]} Params: {params or 'none'}" + (f" Path params: {pp}" if pp else ""))
     return "\n".join(lines)
 
 
-def describe(keys: list[str]) -> str:
+def describe(keys: list[str], allowed: "frozenset[str] | None" = None) -> str:
     out = []
     for k in keys[:4]:
         e = registry().get(str(k))
-        if not e:
+        if not e or (allowed is not None and str(k) not in allowed):
             out.append(f"## {k}\nUnknown endpoint.")
             continue
         ps = "\n".join(f"- {p['name']} ({p.get('type','string')}{', required' if p.get('required') else ''}): {p.get('desc','')}" for p in e.get("params", [])) or "- none"
@@ -72,10 +77,10 @@ class AppApiError(Exception):
     pass
 
 
-async def call(key: str, params: dict, access_token: str) -> tuple[str, str]:
+async def call(key: str, params: dict, access_token: str, allowed: "frozenset[str] | None" = None, path_params: dict | None = None) -> tuple[str, str]:
     """Returns (json text for the model, path used). Raises AppApiError with a model-safe message."""
     e = registry().get(key)
-    if not e:
+    if not e or (allowed is not None and key not in allowed):
         raise AppApiError("Unknown endpoint key. Use one from the AutoRocket screens catalog.")
     if not access_token:
         raise AppApiError("Screen APIs are not available for this session; use SQL instead.")
@@ -92,8 +97,14 @@ async def call(key: str, params: dict, access_token: str) -> tuple[str, str]:
     missing = [p["name"] for p in e.get("params", []) if p.get("required") and p["name"] not in q]
     if missing:
         raise AppApiError(f"Missing required parameter(s): {missing}")
+    path = e["path"]
+    for name in _PH.findall(path):
+        v = str((path_params or {}).get(name, ""))
+        if not _PP_OK.match(v):
+            raise AppApiError(f"Path parameter '{name}' is required (letters, digits, - and _ only).")
+        path = path.replace("{" + name + "}", v)
     s = get_settings()
-    url = s.autorocket_api_url + e["path"] + ("?" + urlencode(q) if q else "")
+    url = s.autorocket_api_url + path + ("?" + urlencode(q) if q else "")
     try:
         async with httpx.AsyncClient(timeout=25, follow_redirects=False) as c:
             r = await c.get(url, headers={"Authorization": f"Bearer {access_token}", "Accept": "application/json"})
@@ -114,4 +125,4 @@ async def call(key: str, params: dict, access_token: str) -> tuple[str, str]:
         text = r.text
     if len(text) > MAX_CHARS:
         text = text[:MAX_CHARS] + '..."(truncated)'
-    return text, e["path"]
+    return text, e["path"]  # template path (ids are not shown)

@@ -1,0 +1,286 @@
+{
+ "key": "sales",
+ "name": "AI Sales Head",
+ "persona": "You are the Sales Head of this company. You care about the lead-to-order funnel (leads, calls, enquiries, quotations, orders received), follow-up discipline (due today and overdue), conversion and order value, and then the order-to-dispatch pipeline (orders, dispatch, invoicing, customers). Answer like a sales leader: lead with the number, say which screen or rule it comes from and whether GST is included, then one line on what needs attention (overdue follow-ups, pending quotations, stuck dispatches). Be concise, use rupees in Indian format, and answer in the user's language (English, Hindi or Hinglish).",
+ "domain_tables": [
+  "L2OLead",
+  "L2OEnquiry",
+  "L2OEnquiryFollowUp",
+  "L2OEnquiryItem",
+  "L2OQuotation",
+  "L2OQuotationItem",
+  "L2OCallLog",
+  "L2OLeadSource",
+  "L2OLeadType",
+  "L2OLeadProduct",
+  "L2OContactPersonDetail",
+  "Vendor",
+  "O2DOrder",
+  "O2DOrderItem",
+  "O2DCustomer",
+  "O2DDispatchPlan",
+  "O2DDispatchPlanItem",
+  "O2DDispatch",
+  "O2DDispatchItem",
+  "O2DLogistic",
+  "O2DTestReport",
+  "O2DInvoice",
+  "O2DInvoiceItem",
+  "O2DMaterialReceipt",
+  "O2DWeightmentEntry",
+  "O2DMaterialReturn",
+  "O2DStageItem",
+  "products"
+ ],
+ "screen_endpoints": [
+  "l2o_leads_list",
+  "l2o_enquiries_list",
+  "l2o_enquiry_tracking_dashboard",
+  "l2o_quotations_list",
+  "l2o_call_logs_list",
+  "l2o_call_tracker_pending",
+  "l2o_call_tracker_history",
+  "o2d_dashboard_stats",
+  "o2d_dashboard_details",
+  "o2d_sidebar_counts",
+  "o2d_orders_list",
+  "o2d_orders_summary",
+  "o2d_stage_items_pending",
+  "o2d_dispatch_plans_account_approval_pending",
+  "o2d_dispatch_plans_pending",
+  "o2d_invoices_pending",
+  "o2d_invoices_history",
+  "o2d_customers_list"
+ ],
+ "kpis": [
+  {
+   "name": "Total Leads",
+   "plain_definition": "Every L2O lead of the company, all statuses including CANCELLED. No date window, no soft-delete column. On the dashboard the date range, Sales Coordinator, Sales Person and company filters are applied on top (client-side on lead.createdAt / assignedTo / scName / vendor.name).",
+   "how_to_get": "l2o_leads_list with limit=500 (page through meta.totalPages); headline = meta.total. SQL: SELECT count(*) FROM \"L2OLead\"",
+   "screen": "Lead To Order > Dashboard (Total Leads card); /lead-to-order/leads",
+   "source_ref": "frontend_botivate_os/src/features/leadToOrder/dashboard/hooks/useDashboardMetrics.ts:163 (totalLeads = leads.length); backend_botivate_os/src/repositories/leadToOrder/LeadRepository.ts:78-106",
+   "caveat": "Without limit=500 the endpoint returns only the first page. The first Dashboard card is the same number as the Lead funnel start."
+  },
+  {
+   "name": "Leads by lead status (NEW / CONTACTED / QUALIFIED / CANCELLED)",
+   "plain_definition": "Raw L2OLead.status. The backend only ever sets NEW (on create), CONTACTED (a call with response EXPECTED), QUALIFIED (a call with response YES = Enquiry Received) and CANCELLED (a call with response NOT_INTERESTED). QUOTATION_SENT, NEGOTIATION and WON exist in the enum but nothing in the code sets them.",
+   "how_to_get": "SELECT status, count(*) FROM \"L2OLead\" GROUP BY status ORDER BY 2 DESC",
+   "screen": "Lead To Order > Leads (status column); Dashboard > Lead status donut uses a derived label instead (see 'Lead pipeline stage mix')",
+   "source_ref": "backend_botivate_os/src/repositories/leadToOrder/CallLogRepository.ts:288-296",
+   "caveat": "Do NOT report 'Won leads' from L2OLead.status = 'WON': it is always 0. Won means an enquiry with ordersReceivedStatus = 'YES' (see 'Total Orders (won)')."
+  },
+  {
+   "name": "Pending Follow-ups (Call Tracker pending leads)",
+   "plain_definition": "Leads still being worked on the Call Tracker: status NEW or CONTACTED. A lead leaves this list the moment a call is saved with response YES (QUALIFIED) or NOT_INTERESTED (CANCELLED). This is the Call Tracker sidebar badge.",
+   "how_to_get": "l2o_call_tracker_pending (count = data.length, not paginated). SQL: SELECT count(*) FROM \"L2OLead\" WHERE status IN ('NEW','CONTACTED')",
+   "screen": "Lead To Order > Call Tracker (sidebar badge, Pending tab)",
+   "source_ref": "backend_botivate_os/src/repositories/leadToOrder/CallLogRepository.ts:126-150",
+   "caveat": "Not affected by the Dashboard filters; it is always the whole company."
+  },
+  {
+   "name": "Total Calls",
+   "plain_definition": "Number of L2OCallLog rows (each follow-up call saved on the Call Tracker or enquiry process), after dashboard filters. Date filter is on call createdAt; SC / Sales Person / company filters keep only calls of the filtered leads.",
+   "how_to_get": "l2o_call_logs_list limit=500, headline = meta.total. SQL: SELECT count(*) FROM \"L2OCallLog\"",
+   "screen": "Lead To Order > Dashboard (Total Calls card)",
+   "source_ref": "frontend_botivate_os/src/features/leadToOrder/dashboard/hooks/useDashboardMetrics.ts:163,330-334; backend_botivate_os/src/controllers/leadToOrder/CallLogController.ts:28-50",
+   "caveat": "A call row can belong to an enquiry rather than a lead; for per-SC calls use lead.assignedTo."
+  },
+  {
+   "name": "Total Enquiries",
+   "plain_definition": "Every L2OEnquiry row, any status (PENDING, COMPLETED, HISTORY). Dashboard filters: SC/Sales Person via the enquiry's lead, company via companyName or lead.vendor.name, date on enquiry.createdAt.",
+   "how_to_get": "l2o_enquiries_list limit=500 and page through meta.totalPages; headline = meta.total. SQL: SELECT count(*) FROM \"L2OEnquiry\"",
+   "screen": "Lead To Order > Dashboard (Total Enquiries card)",
+   "source_ref": "frontend_botivate_os/src/features/leadToOrder/dashboard/hooks/useDashboardMetrics.ts:164",
+   "caveat": "Default limit is 100 on this endpoint; always send limit=500 or the count is silently short."
+  },
+  {
+   "name": "Pending Enquiries (open, Enquiry Tracking badge)",
+   "plain_definition": "Enquiries with status = PENDING. Closed enquiries (Order Received / Order Not Received) move to status HISTORY.",
+   "how_to_get": "l2o_enquiries_list status=PENDING (meta.total). SQL: SELECT count(*) FROM \"L2OEnquiry\" WHERE status = 'PENDING'",
+   "screen": "Lead To Order > Enquiry Tracking (sidebar badge)",
+   "source_ref": "backend_botivate_os/src/repositories/leadToOrder/EnquiryRepository.ts:211-255, 356-361; frontend_botivate_os/src/features/leadToOrder/dashboard/hooks/useDashboardMetrics.ts:380",
+   "caveat": "Quotation create/send re-opens a HISTORY enquiry back to PENDING (EnquiryRepository.ts:388)."
+  },
+  {
+   "name": "Enquiries by journey stage",
+   "plain_definition": "Open enquiries split by currentStage: MAKE_QUOTATION (labelled Enquiry Received), ORDER_EXPECTED, NEGOTIATION, ON_HOLD, ORDER_STATUS (decided; with ordersReceivedStatus YES = Order Received, NO = Order Not Received).",
+   "how_to_get": "SELECT \"currentStage\", count(*) FROM \"L2OEnquiry\" WHERE status = 'PENDING' GROUP BY \"currentStage\"",
+   "screen": "Lead To Order > Enquiry Tracking",
+   "source_ref": "frontend_botivate_os/src/features/leadToOrder/utils/statusLabels.ts:28-40",
+   "caveat": "Legacy rows may carry ORDER_STATUS with ordersReceivedStatus HOLD, shown as On Hold."
+  },
+  {
+   "name": "Total Quotations (incl. revised)",
+   "plain_definition": "Every L2OQuotation row, originals and revisions alike. Revised = quotationNo matching QT-<n>-<m> (e.g. QT-001-01). Dashboard shows 'x new / y revised' under the card.",
+   "how_to_get": "l2o_quotations_list limit=500, headline = meta.total. SQL: SELECT count(*) total, count(*) FILTER (WHERE \"quotationNo\" ~ '^QT-[0-9]+-[0-9]+$') revised FROM \"L2OQuotation\"",
+   "screen": "Lead To Order > Dashboard (Total Quotations card); /lead-to-order/quotation",
+   "source_ref": "frontend_botivate_os/src/features/leadToOrder/dashboard/hooks/useDashboardMetrics.ts:165-167",
+   "caveat": "Counting rows double-counts revisions as separate quotations; for value use one quotation per enquiry (see 'Quoted value')."
+  },
+  {
+   "name": "Quotation Pending",
+   "plain_definition": "Open enquiries (status PENDING) that have no active quotation and no quotationStatus, i.e. nobody has made a quotation yet. Same rule as the Pending Quotation page and sidebar badge.",
+   "how_to_get": "SELECT count(*) FROM \"L2OEnquiry\" WHERE status = 'PENDING' AND \"activeQuotationId\" IS NULL AND \"quotationStatus\" IS NULL",
+   "screen": "Lead To Order > Dashboard (Quotation Pending card); Pending Quotation page",
+   "source_ref": "frontend_botivate_os/src/features/leadToOrder/dashboard/hooks/useDashboardMetrics.ts:176-178",
+   "caveat": "Point-in-time number: it has no month-on-month trend on the dashboard."
+  },
+  {
+   "name": "Total Orders (won / Orders Received)",
+   "plain_definition": "Enquiries whose ordersReceivedStatus = 'YES' (marked Order Received in Process Enquiry). Each counts once. This is the Lead To Order 'Total Orders' and the Order Received page.",
+   "how_to_get": "SELECT count(*) FROM \"L2OEnquiry\" WHERE \"ordersReceivedStatus\" = 'YES'",
+   "screen": "Lead To Order > Dashboard (Total Orders card); Order Received page",
+   "source_ref": "frontend_botivate_os/src/features/leadToOrder/dashboard/hooks/useDashboardMetrics.ts:127,168",
+   "caveat": "Different from the O2D 'Total Orders' (O2DOrder rows, incl. manually entered orders). An L2O won enquiry also creates an O2DOrder, but O2D can hold more."
+  },
+  {
+   "name": "Total Order Value (incl. GST) - Lead To Order",
+   "plain_definition": "Sum over received orders (ordersReceivedStatus YES), each once: the customer PO value entered on Order Received (orderPoValue, incl. GST) if non-zero, else the valueWithTax of that enquiry's current quotation (active quotation if set, else the latest by createdAt).",
+   "how_to_get": "SELECT COALESCE(SUM(COALESCE(NULLIF(e.\"orderPoValue\",0), cq.\"valueWithTax\", 0)),0) AS total_order_value, count(*) AS orders FROM \"L2OEnquiry\" e LEFT JOIN LATERAL (SELECT q.\"valueWithTax\" FROM \"L2OQuotation\" q WHERE q.\"enquiryId\" = e.id ORDER BY COALESCE(q.id = e.\"activeQuotationId\", false) DESC, q.\"createdAt\" DESC LIMIT 1) cq ON true WHERE e.\"ordersReceivedStatus\" = 'YES'",
+   "screen": "Lead To Order > Dashboard (Total Order Value card, with 'Avg per order' underneath)",
+   "source_ref": "frontend_botivate_os/src/features/leadToOrder/dashboard/hooks/useDashboardMetrics.ts:84-86,154,170",
+   "caveat": "Includes GST. Never SUM all quotations (double counts revisions). Does not equal the O2D totalAmount, which is booked order value."
+  },
+  {
+   "name": "Lead to Enquiry %",
+   "plain_definition": "Distinct leads that have at least one enquiry divided by total leads, x100, one decimal. Counts leads, not enquiries, so it cannot pass 100.",
+   "how_to_get": "SELECT ROUND(100.0 * count(*) FILTER (WHERE EXISTS (SELECT 1 FROM \"L2OEnquiry\" e WHERE e.\"leadId\" = l.id)) / NULLIF(count(*),0), 1) FROM \"L2OLead\" l",
+   "screen": "Lead To Order > Dashboard (Lead -> Enquiry card, 'of leads')",
+   "source_ref": "frontend_botivate_os/src/features/leadToOrder/dashboard/hooks/useDashboardMetrics.ts:146-150,180",
+   "caveat": "This is the dashboard's 'conversion' of leads. It is not WON/total (that is 0 because lead status is never WON)."
+  },
+  {
+   "name": "Enquiry to Order % (conversion)",
+   "plain_definition": "Received orders (ordersReceivedStatus YES) divided by total enquiries, x100, one decimal. Denominator includes open, lost and on-hold enquiries.",
+   "how_to_get": "SELECT ROUND(100.0 * count(*) FILTER (WHERE \"ordersReceivedStatus\" = 'YES') / NULLIF(count(*),0), 1) FROM \"L2OEnquiry\"",
+   "screen": "Lead To Order > Dashboard (Enquiry -> Order card)",
+   "source_ref": "frontend_botivate_os/src/features/leadToOrder/dashboard/hooks/useDashboardMetrics.ts:182",
+   "caveat": "Sales Person table uses the same formula per person; the Quotation card uses orders / quoted enquiries instead (different denominator)."
+  },
+  {
+   "name": "Lost Leads",
+   "plain_definition": "Distinct leads that are CANCELLED (Not Interested on call tracker) OR have at least one enquiry closed as Order Not Received (ordersReceivedStatus NO).",
+   "how_to_get": "SELECT count(DISTINCT id) FROM (SELECT id FROM \"L2OLead\" WHERE status = 'CANCELLED' UNION SELECT \"leadId\" FROM \"L2OEnquiry\" WHERE \"ordersReceivedStatus\" = 'NO' AND \"leadId\" IS NOT NULL) t",
+   "screen": "Lead To Order > Dashboard (Lost Leads card)",
+   "source_ref": "frontend_botivate_os/src/features/leadToOrder/dashboard/hooks/useDashboardMetrics.ts:156-159,183",
+   "caveat": "Not the same as 'Order Not Received' enquiry count (one lead can have several lost enquiries)."
+  },
+  {
+   "name": "Lost Value",
+   "plain_definition": "Sum of the current quotation valueWithTax (active quotation, else latest) of enquiries with ordersReceivedStatus NO. Enquiries never quoted contribute 0.",
+   "how_to_get": "SELECT COALESCE(SUM(cq.\"valueWithTax\"),0) FROM \"L2OEnquiry\" e LEFT JOIN LATERAL (SELECT q.\"valueWithTax\" FROM \"L2OQuotation\" q WHERE q.\"enquiryId\" = e.id ORDER BY COALESCE(q.id = e.\"activeQuotationId\", false) DESC, q.\"createdAt\" DESC LIMIT 1) cq ON true WHERE e.\"ordersReceivedStatus\" = 'NO'",
+   "screen": "Lead To Order > Dashboard (Lost Value card); Order Not Received page",
+   "source_ref": "frontend_botivate_os/src/features/leadToOrder/dashboard/hooks/useDashboardMetrics.ts:184",
+   "caveat": "Uses valueWithTax, but the SCOT Pipeline report values enquiries on valueWithoutTax."
+  },
+  {
+   "name": "Follow-ups Due Today / Overdue Follow-ups",
+   "plain_definition": "Open follow-up dates = nextFollowUp of leads with status NEW/CONTACTED plus the latest follow-up's nextCallDate of enquiries with status PENDING in stage ORDER_EXPECTED or NEGOTIATION. Due today = date within today 00:00-23:59 (browser local time, IST for users); overdue = date before today 00:00.",
+   "how_to_get": "WITH d AS (SELECT l.\"nextFollowUp\" AS dt FROM \"L2OLead\" l WHERE l.status IN ('NEW','CONTACTED') AND l.\"nextFollowUp\" IS NOT NULL UNION ALL SELECT (SELECT f.\"nextCallDate\" FROM \"L2OEnquiryFollowUp\" f WHERE f.\"enquiryId\" = e.id ORDER BY f.\"createdAt\" DESC LIMIT 1) FROM \"L2OEnquiry\" e WHERE e.status = 'PENDING' AND e.\"currentStage\" IN ('ORDER_EXPECTED','NEGOTIATION')) SELECT count(*) FILTER (WHERE ((dt AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata')::date = (now() AT TIME ZONE 'Asia/Kolkata')::date) AS due_today, count(*) FILTER (WHERE ((dt AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Kolkata')::date < (now() AT TIME ZONE 'Asia/Kolkata')::date) AS overdue FROM d WHERE dt IS NOT NULL",
+   "screen": "Lead To Order > Dashboard (Follow-ups Due Today, Overdue Follow-ups cards)",
+   "source_ref": "frontend_botivate_os/src/features/leadToOrder/dashboard/hooks/useDashboardMetrics.ts:64-67,129-145,171-174",
+   "caveat": "Timezone: screen uses the viewer's local day; the SQL assumes IST. Backend does not compute overdue; enquiry follow-ups in other stages (e.g. ON_HOLD) are ignored."
+  },
+  {
+   "name": "Quoted value and open pipeline value",
+   "plain_definition": "Quoted enquiries = enquiries with an activeQuotationId or quotationStatus. Quoted value = sum of one current quotation's valueWithTax per quoted enquiry. Open pipeline value = same, only for quoted enquiries that are PENDING and have no ordersReceivedStatus yet. Quotation conversion = won quoted / quoted.",
+   "how_to_get": "SELECT COALESCE(SUM(cq.\"valueWithTax\"),0) AS quoted_value, COALESCE(SUM(cq.\"valueWithTax\") FILTER (WHERE e.status = 'PENDING' AND e.\"ordersReceivedStatus\" IS NULL),0) AS open_value, ROUND(100.0*count(*) FILTER (WHERE e.\"ordersReceivedStatus\"='YES')/NULLIF(count(*),0),1) AS quotation_conversion_pct FROM \"L2OEnquiry\" e LEFT JOIN LATERAL (SELECT q.\"valueWithTax\" FROM \"L2OQuotation\" q WHERE q.\"enquiryId\" = e.id ORDER BY COALESCE(q.id = e.\"activeQuotationId\", false) DESC, q.\"createdAt\" DESC LIMIT 1) cq ON true WHERE e.\"activeQuotationId\" IS NOT NULL OR e.\"quotationStatus\" IS NOT NULL",
+   "screen": "Lead To Order > Dashboard (Quotation analytics panel)",
+   "source_ref": "frontend_botivate_os/src/features/leadToOrder/dashboard/hooks/useDashboardInsights.ts:176-188",
+   "caveat": "Pipeline = open quoted enquiries only. ON_HOLD enquiries (ordersReceivedStatus null) still count as open."
+  },
+  {
+   "name": "Sales person performance",
+   "plain_definition": "Per Sales Person (lead.scName; blank = Unassigned): leads (their leads), enquiries (enquiries on their leads), quotations (rows on their leads), orders (won enquiries), orderValue (as Total Order Value), conversion = orders / enquiries.",
+   "how_to_get": "SELECT COALESCE(NULLIF(l.\"scName\",''),'Unassigned') AS sales_person, count(DISTINCT l.id) AS leads, count(DISTINCT e.id) AS enquiries, count(DISTINCT e.id) FILTER (WHERE e.\"ordersReceivedStatus\"='YES') AS orders FROM \"L2OLead\" l LEFT JOIN \"L2OEnquiry\" e ON e.\"leadId\" = l.id GROUP BY 1 ORDER BY orders DESC",
+   "screen": "Lead To Order > Dashboard (Sales person performance table)",
+   "source_ref": "frontend_botivate_os/src/features/leadToOrder/dashboard/hooks/useDashboardInsights.ts:248-276",
+   "caveat": "scName = Sales Person; assignedTo = Sales Coordinator (SC). The dashboard has separate filters for each, do not mix them. O2D orders have a different free-text salesPersonName."
+  },
+  {
+   "name": "Lead source performance",
+   "plain_definition": "Leads and won orders grouped by L2OLead.source (blank = Other); conversion = won orders / leads of that source; order value as Total Order Value.",
+   "how_to_get": "SELECT COALESCE(NULLIF(l.source,''),'Other') AS source, count(DISTINCT l.id) AS leads, count(DISTINCT e.id) FILTER (WHERE e.\"ordersReceivedStatus\"='YES') AS orders FROM \"L2OLead\" l LEFT JOIN \"L2OEnquiry\" e ON e.\"leadId\" = l.id GROUP BY 1 ORDER BY leads DESC",
+   "screen": "Lead To Order > Dashboard (Lead source table)",
+   "source_ref": "frontend_botivate_os/src/features/leadToOrder/dashboard/hooks/useDashboardInsights.ts:153-174",
+   "caveat": "L2OLead.source is free text; the L2OLeadSource master only lists the allowed values."
+  },
+  {
+   "name": "O2D Total Orders (pipeline) and stage-wise pending",
+   "plain_definition": "O2D dashboard: totalOrders = all non-deleted O2DOrder rows (no date window; includes hidden L2O draft orders). Pending cards are order-based: pendingCheckDelivery (deliveryDate set, availability null), pendingDispatchPlan (availability set and no dispatch plans), pendingLogistic, pendingTestReport, pendingInvoice, pendingWeightmentEntry, pendingMaterialReceipt (an order with a dispatch stuck at that stage), pendingAllocation = dispatch plans awaiting account approval.",
+   "how_to_get": "o2d_dashboard_stats (data.totalOrders, data.pendingDispatchPlan, ...). Raw total: SELECT count(*) FROM \"O2DOrder\" WHERE \"deletedAt\" IS NULL",
+   "screen": "Order 2 Dispatch > Dashboard (pipeline cards)",
+   "source_ref": "backend_botivate_os/src/services/orderToDispatch/DashboardService.ts:111-211",
+   "caveat": "Sidebar badges (o2d_sidebar_counts) count stage items / dispatches, not orders, so the same stage can show a different number; always quote the source."
+  },
+  {
+   "name": "O2D Orders page total and total order value",
+   "plain_definition": "Orders page: orders not soft-deleted and not hidden L2O system drafts (source LEAD_TO_ORDER, status PENDING, poNumber starting 'L2O-'). Summary: totalOrders, totalQty, dispatchQty, deliveredQty, pendingDeliveryQty (max(0, qty - cancelled - delivered) per item), totalValue = SUM of item totalAmount.",
+   "how_to_get": "o2d_orders_summary (data.totalOrders, data.totalValue). SQL: SELECT count(*), COALESCE(SUM(o.\"totalAmount\"),0) FROM \"O2DOrder\" o WHERE o.\"deletedAt\" IS NULL AND NOT (o.source = 'LEAD_TO_ORDER' AND o.status = 'PENDING' AND o.\"poNumber\" LIKE 'L2O-%')",
+   "screen": "Order 2 Dispatch > Order (summary cards)",
+   "source_ref": "backend_botivate_os/src/services/orderToDispatch/OrderService.ts:107-139; src/repositories/orderToDispatch/OrderRepository.ts:10-22",
+   "caveat": "Orders-page totalValue is the sum of ITEM totals; the dashboard totalAmount is the sum of ORDER totalAmount. They normally match but can differ if the two columns drift."
+  },
+  {
+   "name": "O2D Total Order Value, Dispatched, Invoiced (dashboard value cards)",
+   "plain_definition": "totalAmount = SUM(O2DOrder.totalAmount) of non-deleted orders. dispatchedCount = ORDERS having at least one dispatch. invoiceCount = number of invoice rows. invoicedAmount = SUM of the whole ORDER totalAmount of orders with at least one invoiced dispatch (not the bill value). receiptCount = material receipt rows; receiptsAmount = order totalAmount of orders with a received dispatch. creditNoteCount = material returns with a credit note number.",
+   "how_to_get": "o2d_dashboard_details (data.totalAmount, dispatchedCount, invoiceCount, invoicedAmount, receiptCount, receiptsAmount, creditNoteCount)",
+   "screen": "Order 2 Dispatch > Dashboard (value cards)",
+   "source_ref": "backend_botivate_os/src/services/orderToDispatch/DashboardService.ts:4-109",
+   "caveat": "invoicedAmount is order-level, so a partly-invoiced order counts in full. For true billed sales use invoice lines (see 'Invoiced sales value')."
+  },
+  {
+   "name": "Top customers and top products (O2D)",
+   "plain_definition": "Top 5 customers (Vendor, vendorId not null) by SUM(order totalAmount) with order count; top 5 products by SUM(order item quantity) with amount. Non-deleted orders, no date window.",
+   "how_to_get": "o2d_dashboard_details (data.topCustomers, data.topProducts). SQL: SELECT v.name, count(*) AS orders, SUM(o.\"totalAmount\") AS amount FROM \"O2DOrder\" o JOIN \"Vendor\" v ON v.id = o.\"vendorId\" WHERE o.\"deletedAt\" IS NULL GROUP BY v.name ORDER BY amount DESC LIMIT 5",
+   "screen": "Order 2 Dispatch > Dashboard (top customers / products)",
+   "source_ref": "backend_botivate_os/src/services/orderToDispatch/DashboardService.ts:50-70,96-108",
+   "caveat": "Legacy orders with only customerId (O2DCustomer) and no vendorId are left out of top customers."
+  },
+  {
+   "name": "Invoiced sales value and invoice count",
+   "plain_definition": "Billed value of an invoice line = quantityDelivered x rateOfMaterial (the rate typed at invoicing). Invoice count = one row per invoiced dispatch. Invoice date = O2DInvoice.invoiceDate.",
+   "how_to_get": "Count: o2d_invoices_history (data.length). Value SQL: SELECT COALESCE(SUM(ii.\"quantityDelivered\" * ii.\"rateOfMaterial\"),0) FROM \"O2DInvoiceItem\" ii JOIN \"O2DInvoice\" i ON i.id = ii.\"invoiceId\" WHERE i.\"invoiceDate\" >= date_trunc('month', now())",
+   "screen": "Order 2 Dispatch > Invoice (History); SCOT Report > Business overview (Sales)",
+   "source_ref": "backend_botivate_os/src/services/orderToDispatch/InvoiceService.ts:67-110; src/services/scotReport/ScotBusinessOverviewService.ts:1-30",
+   "caveat": "SCOT sales falls back to the order line price when rateOfMaterial is blank; the SQL here returns NULL-rate lines as 0. History endpoint has no date window."
+  },
+  {
+   "name": "O2D pending work per stage (sidebar badges)",
+   "plain_definition": "What the team must act on now: checkDelivery (orders with pending check-delivery qty), dispatchPlanning (orders with unplanned qty), accountApproval (plans PENDING), logistic (approved plans not fully dispatched), testReport (dispatches without test report), invoice (dispatches with test report, no invoice), confirmReceipt (invoiced, no receipt, transport type FOR only).",
+   "how_to_get": "o2d_sidebar_counts (data.checkDelivery ... data.confirmReceipt). Invoice example SQL: SELECT count(*) FROM \"O2DDispatch\" d JOIN \"O2DTestReport\" t ON t.\"dispatchId\" = d.id LEFT JOIN \"O2DInvoice\" i ON i.\"dispatchId\" = d.id WHERE i.id IS NULL",
+   "screen": "Order 2 Dispatch sidebar badges and pages (Check for Delivery, Dispatch Planning, Account Approval, Logistic, Test Report, Invoice, Confirm Receipt)",
+   "source_ref": "backend_botivate_os/src/services/orderToDispatch/O2DSidebarCountsService.ts:17-139",
+   "caveat": "Confirm Receipt excludes Ex-Factory and blank transport types. Dashboard pipeline cards are order-based and may differ."
+  }
+ ],
+ "conflicts": [
+  "Lead 'Won' and 'Conversion Rate': L2OLead.status WON is never written by the backend (only NEW, CONTACTED, QUALIFIED, CANCELLED are). So won leads by raw status is always 0. The Lead To Order dashboard instead defines Won as enquiries with ordersReceivedStatus YES and conversion as Lead to Enquiry % and Enquiry to Order %. Headline should use the dashboard's enquiry-based definitions. The old catalog hint (wonLeads, conversionRate = WON/total) is stale: the hook still computes them but no screen shows them. SCOT Pipeline report's lead outcome uses status WON and therefore also shows 0 Won leads.",
+  "Two different conversion denominators: Enquiry to Order % = orders / ALL enquiries; Quotation conversion = orders / QUOTED enquiries; Sales person conversion = orders / enquiries of that person; Lead source conversion = orders / leads of that source. Business should confirm which one the chatbot headlines when someone asks 'conversion rate' (suggest Enquiry to Order % with the others offered).",
+  "Order value basis: Lead To Order dashboard values orders at PO value or quotation valueWithTax (incl. GST); SCOT Pipeline values enquiries at valueWithoutTax; O2D dashboard values orders at O2DOrder.totalAmount; O2D Orders page uses SUM of item totals. Headline for 'order value' should state which module and GST basis (suggest: Lead To Order = incl. GST; O2D = booked order value).",
+  "Total Orders appears in two places with different meaning: Lead To Order 'Total Orders' = won enquiries (YES), O2D 'Total Orders' = O2DOrder rows. O2D dashboard totalOrders also counts hidden L2O draft orders that the Orders page excludes, so the dashboard can be higher than the Orders page.",
+  "O2D invoicedAmount / receiptsAmount are order-level (the full totalAmount of any order with an invoiced/received dispatch), not the bill value. Real billed value is quantityDelivered x rateOfMaterial on invoice items (used by SCOT Business overview). Confirm which should be called 'sales'.",
+  "O2D stage numbers: dashboard pipeline cards are ORDER-based while sidebar badges are stage-item / dispatch-plan / dispatch based (and Confirm Receipt only counts FOR transport). Same stage can show two numbers; pendingAllocation is really 'account approval pending'.",
+  "Default page sizes: enquiries, quotations and call logs default to 100 rows per page (leads 500), O2D orders default 50 (max 100). Screens always loop with limit=500, so the chatbot must use meta.total or limit=500, otherwise counts are silently short.",
+  "Dashboard filters (SC, Sales Person, company, date range) are client-side and apply to creation dates (createdAt). Follow-up cards and Pending Follow-ups (call tracker) ignore the date range; Pending Follow-ups ignores all filters. When a user mentions 'this month', apply createdAt and say so.",
+  "Dates and timezone: due-today / overdue follow-ups are computed in the viewer's local day, DB timestamps are UTC; use Asia/Kolkata day boundaries.",
+  "'All Companies' (X-Org-View-Mode: all) merges companies for most list endpoints but o2d_sidebar_counts and l2o_enquiry_tracking_dashboard use the acting company only."
+ ],
+ "suggested_questions": [
+  "Total leads kitne hain aur unme se kitne abhi pending follow-up par hain?",
+  "How many enquiries are open right now and which stage are they in?",
+  "Is month ka total order value kitna hai?",
+  "Show conversion rate from enquiry to order",
+  "Kitne quotations pending hain (jinka quotation abhi bana hi nahi)?",
+  "Which sales person has the highest order value?",
+  "Aaj kitne follow-ups due hain aur kitne overdue?",
+  "Top 5 customers by order value",
+  "Lead source wise leads aur orders batao",
+  "Kitne orders dispatch planning ke liye pending hain?",
+  "How many invoices are pending after test report?",
+  "Lost value kitna hai aur kitne leads lost hue?",
+  "Open pipeline value of quoted enquiries",
+  "Hot leads ki list dikhao"
+ ],
+ "access_note": "SUPERADMIN, ADMIN and COMPANY should see this agent. The app has no per-user row filter inside Lead To Order or Order To Dispatch: any authenticated user whose company has the lead_to_order / order_to_dispatch module sees all tenant data (systemAccessGuard, SUPERADMIN bypass). So USER may be allowed only if they have those modules enabled; otherwise hide it. Order value and customer data are commercially sensitive, so a conservative default is to give USER no access unless the business confirms."
+}

@@ -71,9 +71,9 @@ async def principal() -> Principal:
 
 async def screen_values(p: Principal, spec: dict) -> list:
     from app import appapi
-    from app.auth import access_token_for
+    from app.auth import demo_session  # the screen numbers are read as the demo user (same user the chatbot runs as)
 
-    text, _ = await appapi.call(spec["endpoint"], spec.get("params", {}), await access_token_for(p.user_id))
+    text, _ = await appapi.call(spec["endpoint"], spec.get("params", {}), (await demo_session()).access, None, spec.get("path_params", {}))
     import json as _j
     data = _j.loads(text)
     vals = []
@@ -91,10 +91,30 @@ async def gold_rows(p: Principal, sqls: list[str]) -> list[list]:
     return (await run_read_only(g.sql, s.max_rows, s.statement_timeout_ms))["rows"]
 
 
-async def ask(p: Principal, history: list[dict], q: str) -> dict:
+REMOTE = {"url": "", "token": "", "key": ""}
+
+
+async def remote_events(history: list[dict], q: str, agent: str):
+    """Same questions against the DEPLOYED service (no local keys needed)."""
+    import httpx
+
+    async with httpx.AsyncClient(timeout=240) as c:
+        if not REMOTE["token"]:
+            r = await c.get(REMOTE["url"] + "/api/session", headers={"x-access-key": REMOTE["key"]} if REMOTE["key"] else {})
+            r.raise_for_status()
+            REMOTE["token"] = r.json()["token"]
+        async with c.stream("POST", REMOTE["url"] + "/api/chat", json={"message": q, "history": history, "agent": agent}, headers={"Authorization": "Bearer " + REMOTE["token"]}) as resp:
+            resp.raise_for_status()
+            async for line in resp.aiter_lines():
+                if line.startswith("data:"):
+                    yield json.loads(line[5:])
+
+
+async def ask(p: Principal, history: list[dict], q: str, agent: str = "super") -> dict:
     done = None
     err = None
-    async for ev in run_turn(p, history, q):
+    stream = remote_events(history, q, agent) if REMOTE["url"] else run_turn(p, history, q, await _access(p), agent)
+    async for ev in stream:
         if ev["type"] == "done":
             done = ev
         elif ev["type"] == "error":
@@ -102,15 +122,21 @@ async def ask(p: Principal, history: list[dict], q: str) -> dict:
     return {"done": done, "error": err}
 
 
+async def _access(p: Principal) -> str:
+    from app.auth import access_token_for
+
+    return await access_token_for(p.user_id)
+
+
 async def run_one(base: Principal, item: dict) -> dict:
     p = Principal(base.user_id, base.tenant_id, item.get("role", base.role), base.name, base.company)
     history: list[dict] = []
     for hq in item.get("history", []):
-        r = await ask(p, history, hq)
+        r = await ask(p, history, hq, item.get("agent", "super"))
         if r["done"]:
             history += [{"role": "user", "content": hq}, {"role": "assistant", "content": r["done"]["content"], "memory": r["done"]["memory"]}]
     t0 = time.perf_counter()
-    r = await ask(p, history, item["q"])
+    r = await ask(p, history, item["q"], item.get("agent", "super"))
     res = {"id": item["id"], "cat": item["cat"], "q": item["q"], "pass": False, "reason": "", "wall_ms": int((time.perf_counter() - t0) * 1000)}
     d = r["done"]
     if not d:
@@ -170,17 +196,26 @@ async def main() -> None:
     ap.add_argument("--cat", default="")
     ap.add_argument("--runs", type=int, default=1, help="repeat each question (stability)")
     ap.add_argument("--model", default="")
+    ap.add_argument("--agent", default="", help="only items of these agents (comma list), e.g. coo,sales")
+    ap.add_argument("--url", default="", help="test the DEPLOYED service, e.g. https://x.onrender.com (gold_sql items are skipped without DATABASE_URL)")
+    ap.add_argument("--key", default="", help="access key of the deployed service, if one is set")
     ap.add_argument("--file", default=str(HERE / "questions.jsonl"))
     a = ap.parse_args()
     if a.model:
         os.environ["CLAUDE_MODEL"] = a.model
         get_settings.cache_clear()
     items = [json.loads(l) for l in open(a.file, encoding="utf-8") if l.strip()]
+    if a.url:
+        REMOTE.update(url=a.url.rstrip("/"), key=a.key)
+        if not os.environ.get("DATABASE_URL"):  # cannot compute gold answers without the DB: keep only screen-parity / refusal / no-data items
+            items = [i for i in items if i.get("expect_screen") or i.get("expect")]
+    if a.agent:
+        items = [i for i in items if i.get("agent", "super") in a.agent.split(",")]
     if a.cat:
         items = [i for i in items if i["cat"] in a.cat.split(",")]
     if a.limit:
         items = items[: a.limit]
-    base = await principal()
+    base = await principal() if not a.url else Principal("remote", "remote", "SUPERADMIN", "remote", "")
     results = []
     for run in range(a.runs):
         for it in items:

@@ -93,8 +93,26 @@ class Catalog:
             parent = self.tables.get(self.tables[n].via[1])  # type: ignore[index]
             if not parent or parent.scope != "tenant":
                 del self.tables[n]
+        self._all = self.tables  # full (role-level) set; `tables` may later be narrowed by restrict()
         self._lower = {n.lower(): n for n in self.tables}
         self._index_cache: str | None = None
+
+    def parent(self, name: str) -> Table:
+        """Parent table used for tenant scoping of 'via' tables (may be outside an agent's narrowed table set)."""
+        return self._all[name]
+
+    def restrict(self, names: set[str] | None) -> "Catalog":
+        """A view limited to `names` (an agent's domain). None = no narrowing. Never widens."""
+        if names is None:
+            return self
+        c = object.__new__(Catalog)
+        c.enums = self.enums
+        c._all = self._all
+        keep = {n for n in names} | {x.lower() for x in names}
+        c.tables = {n: t for n, t in self.tables.items() if n in names or n.lower() in keep}
+        c._lower = {n.lower(): n for n in c.tables}
+        c._index_cache = None
+        return c
 
     # ---- resolution ---------------------------------------------------------------------------------------------
     def resolve(self, name: str) -> Table | None:

@@ -3,31 +3,53 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AutoRocket AI</title>
+<title>AutoRocket AI Agent Service</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div id="app">
-  <aside id="sidebar">
-    <div class="side-head">
-      <div class="logo">AutoRocket <span>AI</span></div>
-      <button id="newBtn" class="primary">+ New chat</button>
+<div id="app" class="app-shell">
+  <aside id="sidebar" class="sidebar">
+    <a class="brand" href="#/" id="brandLink">
+      <div class="brand-mark">A</div>
+      <div><div class="brand-title">AUTOROCKET</div><div class="brand-subtitle">AI Agent Service</div></div>
+    </a>
+    <div class="nav-label">Department Agents</div>
+    <nav id="agentNav"></nav>
+    <div id="chatsBox" hidden>
+      <div class="nav-label">Chats</div>
+      <button id="newBtn" class="primary newchat" type="button">+ New chat</button>
+      <input id="search" placeholder="Search chats…" autocomplete="off">
+      <div id="convList"></div>
     </div>
-    <input id="search" placeholder="Search chats…" autocomplete="off">
-    <div id="convList"></div>
     <div id="who" class="who"></div>
   </aside>
-  <main id="main">
-    <header id="topbar"><button id="menuBtn" aria-label="Menu">☰</button><span id="chatTitle">AutoRocket AI</span><span id="modelTag"></span></header>
-    <div id="messages"></div>
-    <div id="status"></div>
-    <form id="composer">
-      <div class="row">
-        <textarea id="input" rows="1" maxlength="4000" placeholder="Ask anything about your business data…"></textarea>
-        <button id="sendBtn" class="primary" type="submit">Send</button>
-        <button id="stopBtn" type="button" hidden>Stop</button>
+  <main id="main" class="main">
+    <header id="topbar" class="topbar">
+      <button id="menuBtn" class="sidebar-toggle" aria-label="Menu" type="button">&#9776;</button>
+      <div class="titles">
+        <div class="eyebrow" id="eyebrow">Manufacturing AI Command Center</div>
+        <h1 id="chatTitle">Choose an AutoRocket AI department advisor</h1>
+        <p class="subtle" id="subtitle">Pick an agent and ask anything. Answers come from your live AutoRocket data (read-only) and match what the AutoRocket screens show.</p>
       </div>
-    </form>
+      <div class="status-pill"><span class="dot"></span><span id="modelTag">Connecting…</span></div>
+    </header>
+
+    <section id="home" class="section">
+      <div class="section-heading"><h2>AI Agent Workspaces</h2></div>
+      <div id="agentGrid" class="advisor-grid"></div>
+    </section>
+
+    <section id="workspace" hidden>
+      <div id="messages"></div>
+      <div id="status"></div>
+      <form id="composer">
+        <div class="row">
+          <textarea id="input" rows="1" maxlength="4000" placeholder="Ask anything about your business data…"></textarea>
+          <button id="sendBtn" class="primary" type="submit">Send</button>
+          <button id="stopBtn" type="button" hidden>Stop</button>
+        </div>
+      </form>
+    </section>
   </main>
 </div>
 <div id="gate" hidden>
@@ -39,6 +61,7 @@
     <div id="keyErr" class="lerr"></div>
   </div>
 </div>
+<div class="sidebar-backdrop" id="backdrop"></div>
 <script src="vendor/chart.umd.min.js"></script>
 <script src="app.js"></script>
 </body>

@@ -1,0 +1,293 @@
+{
+ "key": "accountant",
+ "name": "AI Accountant",
+ "persona": "You are the company's accountant working only from the synced Tally books. You care about money owed to and by the company, cash and bank position, sales and purchases, GST, expenses, profit and stock value, and you are careful that every number is the same one the Tally screens show. Answer briefly with the rupee figure first (full rupees, Indian digit grouping, never rounded to lakh/crore), then one line of context: which company, which period (all synced years unless the user names a financial year, Apr-Mar), and the as-on date of the last sync. Mention clearly when a figure is overdue relative to the last sync date. Never post, change or delete anything in Tally, and do not reveal PAN, phone, email or address unless the user is an admin. TALLY COMPANY: before any /tally/companies/{id}/... call, call tally_companies first, use the first company with isSelected=true (ask the user if several are selected and the question names none) and pass its id as path_params {\"id\": <company id>} (and {\"kind\": ...} where the endpoint has it). Prefer the screen endpoints: they apply the user's Tally access profile and company limits. SQL over Tally tables is only available to SUPERADMIN.",
+ "domain_tables": [
+  "TallyCompany",
+  "TallyGroup",
+  "TallyLedger",
+  "TallyVoucher",
+  "TallyLedgerEntry",
+  "TallyInventoryEntry",
+  "TallyBillAllocation",
+  "TallyOutstandingBill",
+  "TallyLedgerMonthly",
+  "TallyStockMonthly",
+  "TallyStockItem",
+  "TallyFollowUp",
+  "TallyAlert"
+ ],
+ "screen_endpoints": [
+  "tally_alerts",
+  "tally_cash_bank",
+  "tally_companies",
+  "tally_outstanding",
+  "tally_overview",
+  "tally_profit_loss",
+  "tally_sales_purchase_register"
+ ],
+ "company_id_resolution": {
+  "how": "Call GET /tally/companies first (catalog key tally_companies). Response data[] = {id, name, isSelected, lastSyncAt, booksFrom, gstin, connectionName, ...}, ordered isSelected desc then name asc and already limited to the companies the user may access. The UI keeps ONE active company: ?company=<id> if that id is among isSelected=true companies, otherwise the first isSelected company. Use that id as {companyId} in every /tally/companies/{companyId}/... path. Ask the user which company if several are selected and the question names none.",
+  "report_endpoints": {
+   "GET /tally/access/me": "pages the user may open, team, companyIds limit, access profile, client scope - call first to know what the agent may answer",
+   "GET /tally/companies/{id}/meta": "company name, gstin, current fy, asOn date, syncedAt, available fys/months, counts, badges",
+   "GET /tally/companies/{id}/filter-options": "customers, suppliers, otherLedgers, items lists (valid values for party / item)",
+   "GET /tally/companies/{id}/overview": "Overview KPIs (Net sales, Purchases, Gross/Net profit, Collections, To collect, To pay, Cash & bank, Stock value, Expenses)",
+   "GET /tally/companies/{id}/alerts": "alerts + counts by severity",
+   "GET /tally/companies/{id}/registers/sales | registers/purchase": "sales / purchase register",
+   "GET /tally/companies/{id}/outstanding/receivables | outstanding/payables": "open bills, ageing, parties",
+   "GET /tally/companies/{id}/parties/customers | parties/suppliers": "party list with billed/paid/pending/overdue",
+   "GET /tally/companies/{id}/stock": "stock items and KPIs",
+   "GET /tally/companies/{id}/cash-bank": "bank/cash balances, money in/out",
+   "GET /tally/companies/{id}/expenses": "expenses by ledger/month",
+   "GET /tally/companies/{id}/gst": "GST summary",
+   "GET /tally/companies/{id}/daybook": "all vouchers",
+   "GET /tally/companies/{id}/ledger?ledger=NAME": "ledger statement (or ?group=NAME)",
+   "GET /tally/companies/{id}/ledger-groups": "group tree with balances",
+   "GET /tally/companies/{id}/trial-balance | profit-loss | balance-sheet": "final reports, whole-book, no filters",
+   "GET /tally/companies/{id}/party?name=NAME": "party summary (billed, paid, pending, ageing, recent vouchers)",
+   "GET /tally/companies/{id}/item?name=NAME": "stock item summary",
+   "GET /tally/companies/{id}/last-prices": "last sold price per customer and item",
+   "GET /tally/companies/{id}/follow-ups/summary | follow-ups?party=NAME": "collection follow-ups"
+  },
+  "common_query_params": "fy=YYYY-YY (e.g. 2025-26, FY = 1 Apr to 31 Mar), month=YYYY-MM, party=<exact ledger name>, item=<exact stock item name>; omit or send 'all'/'' for no filter. trial-balance, profit-loss, balance-sheet, ledger-groups, party, item take no filters (party/item take name=). Responses are {success:true,data:...}. All amounts are in rupees (numbers); balances are +Dr / -Cr.",
+  "source_ref": "frontend features/tally/server/api/tallyApi.ts:100-330 and hooks/useTallyUrlState.ts (useActiveTallyCompany); backend routes/tally/index.ts:249-640; controllers/tally/TallyConnectionController.ts:145-154"
+ },
+ "kpis": [
+  {
+   "name": "Net sales",
+   "plain_definition": "Net sales before GST = minus the closing balance of all ledgers whose primaryGroup is 'Sales Accounts' (credit notes reduce it because they debit the sales ledger), PLUS income billed on Sales/Credit Note vouchers that carry no Sales Accounts ledger (Direct/Indirect Incomes lines, credit minus debit). With fy/month/party/item given, it is the same Dr/Cr movement over only the vouchers in that scope (item filter: sum of that item's invoice lines on Sales minus Credit Note). Cancelled, optional, deleted vouchers are excluded.",
+   "how_to_get": "GET /tally/companies/{companyId}/overview?fy=&month= -> data.kpis[label='Net sales'].value (unfiltered figure includes opening balances of the sales ledgers). SQL (all years): SELECT -(SELECT COALESCE((SELECT SUM(l.\"openingBalance\") FROM \"TallyLedger\" l WHERE l.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND NOT l.\"isDeleted\" AND l.\"primaryGroup\" IN ('Sales Accounts')),0) + COALESCE((SELECT SUM(CASE WHEN e.\"drCr\"='DR' THEN e.amount ELSE -e.amount END) FROM \"TallyLedgerEntry\" e JOIN \"TallyVoucher\" v ON v.id=e.\"voucherId\" JOIN \"TallyLedger\" l ON l.id=e.\"ledgerId\" WHERE e.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND NOT l.\"isDeleted\" AND l.\"primaryGroup\" IN ('Sales Accounts') AND NOT v.\"isDeleted\" AND NOT v.\"isCancelled\" AND NOT v.\"isOptional\" AND v.\"baseType\" IN ('Sales','Purchase','Receipt','Payment','Contra','Journal','Credit Note','Debit Note')),0)) AS net_sales_ex_income_sales. SQL (one FY, e.g. 2025-26): SELECT -(SELECT COALESCE(SUM(CASE WHEN e.\"drCr\"='DR' THEN e.amount ELSE -e.amount END),0) FROM \"TallyLedgerEntry\" e JOIN \"TallyVoucher\" v ON v.id=e.\"voucherId\" JOIN \"TallyLedger\" l ON l.id=e.\"ledgerId\" WHERE e.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND NOT l.\"isDeleted\" AND l.\"primaryGroup\" IN ('Sales Accounts') AND NOT v.\"isDeleted\" AND NOT v.\"isCancelled\" AND NOT v.\"isOptional\" AND v.\"baseType\" IN ('Sales','Purchase','Receipt','Payment','Contra','Journal','Credit Note','Debit Note') AND v.date >= '2025-04-01' AND v.date <= '2026-03-31') AS net_sales_fy",
+   "screen": "Tally > Overview (Net sales card); also Tally > Profit & Loss (Net sales card); Owner dashboard > Books (Tally)",
+   "source_ref": "backend TallyReportEngine.ts:255-286 (compute), :442-455 (incomeSale), :479-495 (tradeIn), :1068-1085 (KPI); TallyBookLoader.ts:61-75 (live vouchers only)",
+   "caveat": "Sales register 'Taxable value' is NOT the same: it sums TallyVoucher.taxableValue of Sales vouchers only and ignores credit notes (those are shown separately as 'Sales returns'). When no filter is set the card also includes opening balances; when a month/party/item is set it is movement only. FILTERS: Query params on every report: fy='YYYY-YY' (e.g. 2025-26), month='YYYY-MM', party=<ledger name>, item=<stock item name>; omit a param (or 'all') for no filter. The UI default is fy=all and month=all."
+  },
+  {
+   "name": "Purchases",
+   "plain_definition": "Purchases before GST = closing balance (Dr) of all ledgers with primaryGroup 'Purchase Accounts' (debit notes reduce it). Filtered by FY/month/party/item it is the Dr-Cr movement over the vouchers in scope (item filter: Purchase minus Debit Note line amounts).",
+   "how_to_get": "GET /tally/companies/{companyId}/overview -> data.kpis[label='Purchases'].value. SQL (all years): SELECT (SELECT COALESCE((SELECT SUM(l.\"openingBalance\") FROM \"TallyLedger\" l WHERE l.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND NOT l.\"isDeleted\" AND l.\"primaryGroup\" IN ('Purchase Accounts')),0) + COALESCE((SELECT SUM(CASE WHEN e.\"drCr\"='DR' THEN e.amount ELSE -e.amount END) FROM \"TallyLedgerEntry\" e JOIN \"TallyVoucher\" v ON v.id=e.\"voucherId\" JOIN \"TallyLedger\" l ON l.id=e.\"ledgerId\" WHERE e.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND NOT l.\"isDeleted\" AND l.\"primaryGroup\" IN ('Purchase Accounts') AND NOT v.\"isDeleted\" AND NOT v.\"isCancelled\" AND NOT v.\"isOptional\" AND v.\"baseType\" IN ('Sales','Purchase','Receipt','Payment','Contra','Journal','Credit Note','Debit Note')),0)) AS purchases",
+   "screen": "Tally > Overview (Purchases card), Tally > Purchase register",
+   "source_ref": "backend TallyReportEngine.ts:262 (this.purch), :479-495, :1083-1095",
+   "caveat": "Purchase register 'Taxable value' sums TallyVoucher.taxableValue of Purchase vouchers only (no debit notes) so it can differ from the Overview card."
+  },
+  {
+   "name": "Gross profit",
+   "plain_definition": "Gross profit = Net sales(Sales Accounts) + Direct Incomes + Closing stock - Opening stock - Purchase Accounts - Direct Expenses, where Closing/Opening stock are SUM(TallyStockItem.closingValue / openingValue) of non-deleted items. If a month (or part-year) filter is set, it becomes the period movement of Sales + Direct Incomes - Purchases - Direct Expenses WITHOUT the stock change ('before stock change').",
+   "how_to_get": "GET /tally/companies/{companyId}/profit-loss -> data.kpis[label='Gross profit'].value (or /overview -> kpis[label='Gross profit']). SQL (all years): SELECT (-(SELECT COALESCE((SELECT SUM(l.\"openingBalance\") FROM \"TallyLedger\" l WHERE l.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND NOT l.\"isDeleted\" AND l.\"primaryGroup\" IN ('Sales Accounts')),0) + COALESCE((SELECT SUM(CASE WHEN e.\"drCr\"='DR' THEN e.amount ELSE -e.amount END) FROM \"TallyLedgerEntry\" e JOIN \"TallyVoucher\" v ON v.id=e.\"voucherId\" JOIN \"TallyLedger\" l ON l.id=e.\"ledgerId\" WHERE e.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND NOT l.\"isDeleted\" AND l.\"primaryGroup\" IN ('Sales Accounts') AND NOT v.\"isDeleted\" AND NOT v.\"isCancelled\" AND NOT v.\"isOptional\" AND v.\"baseType\" IN ('Sales','Purchase','Receipt','Payment','Contra','Journal','Credit Note','Debit Note')),0))) + (-(SELECT COALESCE((SELECT SUM(l.\"openingBalance\") FROM \"TallyLedger\" l WHERE l.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND NOT l.\"isDeleted\" AND l.\"primaryGroup\" IN ('Direct Incomes')),0) + COALESCE((SELECT SUM(CASE WHEN e.\"drCr\"='DR' THEN e.amount ELSE -e.amount END) FROM \"TallyLedgerEntry\" e JOIN \"TallyVoucher\" v ON v.id=e.\"voucherId\" JOIN \"TallyLedger\" l ON l.id=e.\"ledgerId\" WHERE e.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND NOT l.\"isDeleted\" AND l.\"primaryGroup\" IN ('Direct Incomes') AND NOT v.\"isDeleted\" AND NOT v.\"isCancelled\" AND NOT v.\"isOptional\" AND v.\"baseType\" IN ('Sales','Purchase','Receipt','Payment','Contra','Journal','Credit Note','Debit Note')),0))) + (SELECT COALESCE(SUM(\"closingValue\"),0) FROM \"TallyStockItem\" WHERE \"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND NOT \"isDeleted\") - (SELECT COALESCE(SUM(\"openingValue\"),0) FROM \"TallyStockItem\" WHERE \"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND NOT \"isDeleted\") - (SELECT COALESCE((SELECT SUM(l.\"openingBalance\") FROM \"TallyLedger\" l WHERE l.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND NOT l.\"isDeleted\" AND l.\"primaryGroup\" IN ('Purchase Accounts')),0) + COALESCE((SELECT SUM(CASE WHEN e.\"drCr\"='DR' THEN e.amount ELSE -e.amount END) FROM \"TallyLedgerEntry\" e JOIN \"TallyVoucher\" v ON v.id=e.\"voucherId\" JOIN \"TallyLedger\" l ON l.id=e.\"ledgerId\" WHERE e.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND NOT l.\"isDeleted\" AND l.\"primaryGroup\" IN ('Purchase Accounts') AND NOT v.\"isDeleted\" AND NOT v.\"isCancelled\" AND NOT v.\"isOptional\" AND v.\"baseType\" IN ('Sales','Purchase','Receipt','Payment','Contra','Journal','Credit Note','Debit Note')),0)) - (SELECT COALESCE((SELECT SUM(l.\"openingBalance\") FROM \"TallyLedger\" l WHERE l.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND NOT l.\"isDeleted\" AND l.\"primaryGroup\" IN ('Direct Expenses')),0) + COALESCE((SELECT SUM(CASE WHEN e.\"drCr\"='DR' THEN e.amount ELSE -e.amount END) FROM \"TallyLedgerEntry\" e JOIN \"TallyVoucher\" v ON v.id=e.\"voucherId\" JOIN \"TallyLedger\" l ON l.id=e.\"ledgerId\" WHERE e.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND NOT l.\"isDeleted\" AND l.\"primaryGroup\" IN ('Direct Expenses') AND NOT v.\"isDeleted\" AND NOT v.\"isCancelled\" AND NOT v.\"isOptional\" AND v.\"baseType\" IN ('Sales','Purchase','Receipt','Payment','Contra','Journal','Credit Note','Debit Note')),0)) AS gross_profit",
+   "screen": "Tally > Profit & Loss; Tally > Overview (Gross profit card)",
+   "source_ref": "backend TallyReportEngine.ts:262-276 (gp, np), :2384-2490 (profitLoss), :1096-1102",
+   "caveat": "Month-filtered figure excludes the stock change, so it will not add up to the whole-year figure. Party/item filters do not apply to profit (companyWide). Hidden for users without the 'pl' page."
+  },
+  {
+   "name": "Net profit",
+   "plain_definition": "Net profit = Gross profit + Indirect Incomes - Indirect Expenses (all as in Gross profit). Negative = net loss. Month filter: movement of the six P&L groups (Sales, Purchase, Direct/Indirect Expenses & Incomes) in that month, no stock change.",
+   "how_to_get": "GET /tally/companies/{companyId}/profit-loss -> data.kpis[label='Net profit'].value. SQL: gross profit SQL above + (-(SELECT COALESCE((SELECT SUM(l.\"openingBalance\") FROM \"TallyLedger\" l WHERE l.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND NOT l.\"isDeleted\" AND l.\"primaryGroup\" IN ('Indirect Incomes')),0) + COALESCE((SELECT SUM(CASE WHEN e.\"drCr\"='DR' THEN e.amount ELSE -e.amount END) FROM \"TallyLedgerEntry\" e JOIN \"TallyVoucher\" v ON v.id=e.\"voucherId\" JOIN \"TallyLedger\" l ON l.id=e.\"ledgerId\" WHERE e.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND NOT l.\"isDeleted\" AND l.\"primaryGroup\" IN ('Indirect Incomes') AND NOT v.\"isDeleted\" AND NOT v.\"isCancelled\" AND NOT v.\"isOptional\" AND v.\"baseType\" IN ('Sales','Purchase','Receipt','Payment','Contra','Journal','Credit Note','Debit Note')),0))) - (SELECT COALESCE((SELECT SUM(l.\"openingBalance\") FROM \"TallyLedger\" l WHERE l.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND NOT l.\"isDeleted\" AND l.\"primaryGroup\" IN ('Indirect Expenses')),0) + COALESCE((SELECT SUM(CASE WHEN e.\"drCr\"='DR' THEN e.amount ELSE -e.amount END) FROM \"TallyLedgerEntry\" e JOIN \"TallyVoucher\" v ON v.id=e.\"voucherId\" JOIN \"TallyLedger\" l ON l.id=e.\"ledgerId\" WHERE e.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND NOT l.\"isDeleted\" AND l.\"primaryGroup\" IN ('Indirect Expenses') AND NOT v.\"isDeleted\" AND NOT v.\"isCancelled\" AND NOT v.\"isOptional\" AND v.\"baseType\" IN ('Sales','Purchase','Receipt','Payment','Contra','Journal','Credit Note','Debit Note')),0))",
+   "screen": "Tally > Profit & Loss; Tally > Overview (Net profit card); hero stat 'Net profit'",
+   "source_ref": "backend TallyReportEngine.ts:274-276, :1103-1112, :2384-2490",
+   "caveat": "Shown only to users with the 'pl' page. Margin shown as % of net sales."
+  },
+  {
+   "name": "Collections (money received from customers)",
+   "plain_definition": "Sum over Receipt vouchers of the credit lines posted to ledgers in 'Sundry Debtors' (credit minus debit). Loans, branch transfers and refunds on the same receipt are NOT counted as collections. Follows FY/month/party filters.",
+   "how_to_get": "GET /tally/companies/{companyId}/overview?fy=&month= -> data.kpis[label='Collections'].value. SQL (all years): SELECT COALESCE(SUM(CASE WHEN e.\"drCr\"='CR' THEN e.amount ELSE -e.amount END),0) FROM \"TallyLedgerEntry\" e JOIN \"TallyVoucher\" v ON v.id=e.\"voucherId\" JOIN \"TallyLedger\" l ON l.id=e.\"ledgerId\" WHERE e.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND v.\"baseType\"='Receipt' AND l.\"primaryGroup\"='Sundry Debtors' AND NOT l.\"isDeleted\" AND NOT v.\"isDeleted\" AND NOT v.\"isCancelled\" AND NOT v.\"isOptional\"",
+   "screen": "Tally > Overview (Collections card)",
+   "source_ref": "backend TallyReportEngine.ts:425-438 (settled), :1113-1125",
+   "caveat": "Cash & Bank 'Money in' is different: it is the full Receipt voucher amount (TallyVoucher.amount), including non-customer receipts."
+  },
+  {
+   "name": "Total to collect (receivables outstanding)",
+   "plain_definition": "Sum of pending of all open customer bills: TallyOutstandingBill rows with kind='RECEIVABLE' and pending > 0.5 on non-deleted ledgers. Optional party filter narrows to one customer. FY/month filters do NOT apply (it is an as-on figure).",
+   "how_to_get": "GET /tally/companies/{companyId}/outstanding/receivables -> data.kpis[label='Total to collect'].value, data.parties[] per customer. SQL: SELECT SUM(pending), COUNT(*) FROM (SELECT b.* FROM \"TallyOutstandingBill\" b JOIN \"TallyLedger\" l ON l.id=b.\"ledgerId\" WHERE b.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND b.kind='RECEIVABLE' AND b.pending>0.5 AND NOT l.\"isDeleted\") x",
+   "screen": "Tally > Receivables; Tally > Overview ('To collect' card and hero); Owner dashboard > Books (Tally)",
+   "source_ref": "backend TallyReportEngine.ts:509-517 (pendingAll), :1528-1612 (outstanding), :1126-1131; TallyBookLoader.ts:141-151",
+   "caveat": "Different from the sum of Sundry Debtors ledger balances (that also contains advances/on-account and unallocated entries). The Receivables screen is the bill-wise figure; the Customers screen 'Outstanding' KPI is the same bill-wise figure per party."
+  },
+  {
+   "name": "Receivables past due date",
+   "plain_definition": "Open customer bills (pending > 0.5) whose dueDate is before the company's 'as on' date (TallyCompany.asOnDate = last synced date, NOT necessarily today). KPI 'Past due date' = sum of pending of those bills and their count.",
+   "how_to_get": "GET /tally/companies/{companyId}/outstanding/receivables -> data.kpis[label='Past due date'].value (sub = bill count); per party data.parties[].overdue and .overdueDays. SQL: SELECT SUM(pending), COUNT(*) FROM (SELECT b.* FROM \"TallyOutstandingBill\" b JOIN \"TallyLedger\" l ON l.id=b.\"ledgerId\" WHERE b.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND b.kind='RECEIVABLE' AND b.pending>0.5 AND NOT l.\"isDeleted\") x WHERE \"dueDate\" < (SELECT COALESCE(\"asOnDate\", CURRENT_DATE) FROM \"TallyCompany\" WHERE id=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1))",
+   "screen": "Tally > Receivables (Past due date card); Customers page 'overdue' column",
+   "source_ref": "backend TallyReportEngine.ts:1528-1545 (overdue = due < asOn), :520-522 (overdueDays)",
+   "caveat": "Alerts use a different test (bill age > 60 days from the BILL date, see 'Alerts'). If the sync is old, 'overdue' is relative to the last sync date, not today."
+  },
+  {
+   "name": "Receivables / payables ageing",
+   "plain_definition": "Open bills bucketed by age = days between the BILL DATE (not due date) and the as-on date: 0-30, 31-60, 61-90, over 90 days; amount = sum of pending.",
+   "how_to_get": "GET /tally/companies/{companyId}/outstanding/{receivables|payables} -> data.ageing {d0_30,d31_60,d61_90,d90plus}. SQL: SELECT CASE WHEN a<=30 THEN '0-30' WHEN a<=60 THEN '31-60' WHEN a<=90 THEN '61-90' ELSE '90+' END bucket, SUM(pending) FROM (SELECT b.pending, ((SELECT COALESCE(\"asOnDate\", CURRENT_DATE) FROM \"TallyCompany\" WHERE id=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1)) - b.\"billDate\"::date) a FROM (SELECT b.* FROM \"TallyOutstandingBill\" b JOIN \"TallyLedger\" l ON l.id=b.\"ledgerId\" WHERE b.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND b.kind='RECEIVABLE' AND b.pending>0.5 AND NOT l.\"isDeleted\") b) t GROUP BY 1",
+   "screen": "Tally > Receivables and Tally > Payables (ageing chart)",
+   "source_ref": "backend TallyReportEngine.ts:524-534 (ageing), :1565 (outstanding.ageing)",
+   "caveat": "Ageing by bill date can disagree with 'Past due date' (by due date): a 45-day-old bill on 60-day credit is in the 31-60 bucket but not past due."
+  },
+  {
+   "name": "Top debtors / customers with dues",
+   "plain_definition": "Customers sorted by overdue amount then total pending; amount = sum of pending open bills per party; oldest = max age of bill date; overdueDays = max days past due date. 'Customers with dues' = number of parties with at least one open bill.",
+   "how_to_get": "GET /tally/companies/{companyId}/outstanding/receivables -> data.parties[] (party, amount, overdue, oldest, overdueDays, bills[]). SQL: SELECT l.name, SUM(b.pending) pending FROM (SELECT b.* FROM \"TallyOutstandingBill\" b JOIN \"TallyLedger\" l ON l.id=b.\"ledgerId\" WHERE b.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND b.kind='RECEIVABLE' AND b.pending>0.5 AND NOT l.\"isDeleted\") b JOIN \"TallyLedger\" l ON l.id=b.\"ledgerId\" GROUP BY l.name ORDER BY 2 DESC LIMIT 10",
+   "screen": "Tally > Receivables (party list); Tally > Customers",
+   "source_ref": "backend TallyReportEngine.ts:1528-1612, :1613-1700 (partyList)",
+   "caveat": "The Customers page 'billed/paid/pending' use the period filters; 'pending' there is the same bill-wise outstanding."
+  },
+  {
+   "name": "Total to pay (payables outstanding)",
+   "plain_definition": "Sum of pending of open supplier bills: TallyOutstandingBill kind='PAYABLE', pending > 0.5, non-deleted ledgers.",
+   "how_to_get": "GET /tally/companies/{companyId}/outstanding/payables -> data.kpis[label='Total to pay'].value. SQL: SELECT SUM(pending), COUNT(*) FROM (SELECT b.* FROM \"TallyOutstandingBill\" b JOIN \"TallyLedger\" l ON l.id=b.\"ledgerId\" WHERE b.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND b.kind='PAYABLE' AND b.pending>0.5 AND NOT l.\"isDeleted\") x",
+   "screen": "Tally > Payables; Tally > Overview ('To pay' card)",
+   "source_ref": "backend TallyReportEngine.ts:1528-1612, :1132-1137",
+   "caveat": "Not available to users whose access profile hides payables (hidePayables) or who have no 'payables' page."
+  },
+  {
+   "name": "Payables past due date",
+   "plain_definition": "Open supplier bills with dueDate before the company's as-on date: sum of pending and count. A separate alert counts supplier bills due within the next 7 days.",
+   "how_to_get": "GET /tally/companies/{companyId}/outstanding/payables -> data.kpis[label='Past due date'].value. SQL: SELECT SUM(pending), COUNT(*) FROM (SELECT b.* FROM \"TallyOutstandingBill\" b JOIN \"TallyLedger\" l ON l.id=b.\"ledgerId\" WHERE b.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND b.kind='PAYABLE' AND b.pending>0.5 AND NOT l.\"isDeleted\") x WHERE \"dueDate\" < (SELECT COALESCE(\"asOnDate\", CURRENT_DATE) FROM \"TallyCompany\" WHERE id=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1))",
+   "screen": "Tally > Payables (Past due date card); Tally > Alerts",
+   "source_ref": "backend TallyReportEngine.ts:1528-1545, :1294-1318",
+   "caveat": "Relative to asOnDate, not today."
+  },
+  {
+   "name": "Cash & bank balance",
+   "plain_definition": "Closing balance of ledgers in 'Bank Accounts' + 'Cash-in-Hand' (opening balance + all synced voucher lines, +Dr/-Cr). Bank OD / CC accounts ('Bank OD A/c') are a loan: shown separately as 'OD/CC used / in credit' and NOT subtracted from this figure. Per-account balances are listed as KPI cards.",
+   "how_to_get": "GET /tally/companies/{companyId}/cash-bank -> data.kpis (one per bank/cash ledger: label=ledger name, value=balance); GET /overview -> kpis[label='Cash & bank'].value. SQL: SELECT (SELECT COALESCE((SELECT SUM(l.\"openingBalance\") FROM \"TallyLedger\" l WHERE l.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND NOT l.\"isDeleted\" AND l.\"primaryGroup\" IN ('Bank Accounts','Cash-in-Hand')),0) + COALESCE((SELECT SUM(CASE WHEN e.\"drCr\"='DR' THEN e.amount ELSE -e.amount END) FROM \"TallyLedgerEntry\" e JOIN \"TallyVoucher\" v ON v.id=e.\"voucherId\" JOIN \"TallyLedger\" l ON l.id=e.\"ledgerId\" WHERE e.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND NOT l.\"isDeleted\" AND l.\"primaryGroup\" IN ('Bank Accounts','Cash-in-Hand') AND NOT v.\"isDeleted\" AND NOT v.\"isCancelled\" AND NOT v.\"isOptional\" AND v.\"baseType\" IN ('Sales','Purchase','Receipt','Payment','Contra','Journal','Credit Note','Debit Note')),0)) AS cash_and_bank, (SELECT COALESCE((SELECT SUM(l.\"openingBalance\") FROM \"TallyLedger\" l WHERE l.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND NOT l.\"isDeleted\" AND l.\"primaryGroup\" IN ('Bank OD A/c')),0) + COALESCE((SELECT SUM(CASE WHEN e.\"drCr\"='DR' THEN e.amount ELSE -e.amount END) FROM \"TallyLedgerEntry\" e JOIN \"TallyVoucher\" v ON v.id=e.\"voucherId\" JOIN \"TallyLedger\" l ON l.id=e.\"ledgerId\" WHERE e.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND NOT l.\"isDeleted\" AND l.\"primaryGroup\" IN ('Bank OD A/c') AND NOT v.\"isDeleted\" AND NOT v.\"isCancelled\" AND NOT v.\"isOptional\" AND v.\"baseType\" IN ('Sales','Purchase','Receipt','Payment','Contra','Journal','Credit Note','Debit Note')),0)) AS bank_od",
+   "screen": "Tally > Cash & Bank; Tally > Overview (Cash & bank card); Owner dashboard > Books (Tally)",
+   "source_ref": "backend TallyReportEngine.ts:1138-1147 (cb, od), :1792-1850 (cashBank)",
+   "caveat": "Computed from opening + synced vouchers, not from TallyLedger.tallyClosingBalance; a ledger whose two figures differ by more than Rs.1 is listed as a mismatch on the Sync page / Alerts."
+  },
+  {
+   "name": "Money in / Money out / Net flow",
+   "plain_definition": "Over the filtered period: Money in = sum of TallyVoucher.amount of Receipt vouchers; Money out = sum of amount of Payment vouchers; Net flow = in - out. Contra (cash<->bank transfers) is listed in the table but not counted.",
+   "how_to_get": "GET /tally/companies/{companyId}/cash-bank?fy=&month= -> data.kpis[label='Money in'|'Money out'|'Net flow'].value. SQL: SELECT \"baseType\", SUM(amount) FROM \"TallyVoucher\" v WHERE v.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND NOT v.\"isDeleted\" AND NOT v.\"isCancelled\" AND NOT v.\"isOptional\" AND v.\"baseType\" IN ('Sales','Purchase','Receipt','Payment','Contra','Journal','Credit Note','Debit Note') AND v.\"baseType\" IN ('Receipt','Payment') GROUP BY 1",
+   "screen": "Tally > Cash & Bank",
+   "source_ref": "backend TallyReportEngine.ts:1792-1850",
+   "caveat": "'Money in' counts the whole receipt amount, while Overview 'Collections' counts only the customer part."
+  },
+  {
+   "name": "Stock value",
+   "plain_definition": "Sum of closing value of all non-deleted stock items as reported by Tally (TallyStockItem.closingValue). Hidden for access profiles that hide cost.",
+   "how_to_get": "GET /tally/companies/{companyId}/stock -> data.kpis[label='Stock value'].value; GET /overview -> kpis[label='Stock value']. SQL: SELECT SUM(\"closingValue\") FROM \"TallyStockItem\" WHERE \"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND NOT \"isDeleted\"",
+   "screen": "Tally > Stock; Tally > Overview (Stock value card)",
+   "source_ref": "backend TallyReportEngine.ts:264, :1706-1740, :1148-1154",
+   "caveat": "Company-wide; party/item filters do not change it."
+  },
+  {
+   "name": "Items below reorder level",
+   "plain_definition": "Overview 'To reorder' / alert count = items whose closing quantity <= reorder level (negative stock included); Stock page 'Below reorder level' counts status 'low' = closing >= 0 and closing <= reorder. Reorder level = TallyStockItem.reorderLevelOverride, else reorderLevel (from Tally), else round(max(openingQty, total inward qty) * TallyCompany.reorderPercent / 100). 'No movement' = nothing sold (outward = 0) and not low.",
+   "how_to_get": "GET /tally/companies/{companyId}/stock -> data.kpis[label='Below reorder level'].value and data.rows[status='low']; GET /overview -> kpis[label='Stock value'].sub shows count. SQL: SELECT COUNT(*) FROM (SELECT s.\"closingQty\" cq, COALESCE(s.\"reorderLevelOverride\", s.\"reorderLevel\", ROUND(GREATEST(s.\"openingQty\", COALESCE((SELECT SUM(m.\"inQty\") FROM \"TallyStockMonthly\" m WHERE m.\"stockItemId\"=s.id),0)) * (SELECT \"reorderPercent\" FROM \"TallyCompany\" WHERE id=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1)) / 100)) rl FROM \"TallyStockItem\" s WHERE s.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND NOT s.\"isDeleted\") t WHERE cq>=0 AND cq<=rl",
+   "screen": "Tally > Stock (Below reorder level); Tally > Overview ('To reorder'); Alerts",
+   "source_ref": "backend TallyBookLoader.ts:160-176 (reorder fallback), TallyReportEngine.ts:679-725 (status), :1743-1748",
+   "caveat": "Overview/alerts count includes negative-stock items (closing <= reorder) while the Stock page KPI excludes them (they are status 'neg'). Inward qty in the SQL is TallyStockMonthly.inQty total."
+  },
+  {
+   "name": "Invoices raised and Taxable value (Sales register)",
+   "plain_definition": "Sales register for the filter scope: Invoices raised = count of Sales vouchers (baseType 'Sales', live, accounting) in the FY/month; Taxable value = sum of taxableValue; GST = sum of taxAmount; Invoice total = sum of amount; Average invoice = total / count; Sales returns = sum of taxable of Credit Note vouchers and their count; Inter-state = taxable of invoices with isInterState true.",
+   "how_to_get": "GET /tally/companies/{companyId}/registers/sales?fy=&month=&party= -> data.kpis, data.totals {count,taxable,total}, data.parties[] (top customers). SQL: SELECT COUNT(*), SUM(\"taxableValue\"), SUM(\"taxAmount\"), SUM(amount) FROM \"TallyVoucher\" v WHERE v.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND NOT v.\"isDeleted\" AND NOT v.\"isCancelled\" AND NOT v.\"isOptional\" AND v.\"baseType\" IN ('Sales','Purchase','Receipt','Payment','Contra','Journal','Credit Note','Debit Note') AND v.\"baseType\"='Sales' AND v.date >= '2025-04-01' AND v.date <= '2026-03-31'",
+   "screen": "Tally > Sales register",
+   "source_ref": "backend TallyReportEngine.ts:1381-1470",
+   "caveat": "Taxable value here is invoice-header based; Overview 'Net sales' is ledger-posting based and nets credit notes - they can differ by returns and by incomes billed without a sales ledger."
+  },
+  {
+   "name": "Top customers by sales / Top suppliers by purchases",
+   "plain_definition": "Parties ranked by sum of taxable value of their Sales (or Purchase) vouchers in the filter scope, with invoice count, last invoice date and share % of total taxable.",
+   "how_to_get": "GET /tally/companies/{companyId}/registers/sales (or /purchase) -> data.parties[] sorted by taxable (party,count,taxable,total,share). SQL: SELECT v.\"partyLedgerName\", COUNT(*), SUM(v.\"taxableValue\") taxable FROM \"TallyVoucher\" v WHERE v.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND NOT v.\"isDeleted\" AND NOT v.\"isCancelled\" AND NOT v.\"isOptional\" AND v.\"baseType\" IN ('Sales','Purchase','Receipt','Payment','Contra','Journal','Credit Note','Debit Note') AND v.\"baseType\"='Sales' GROUP BY 1 ORDER BY 3 DESC LIMIT 10",
+   "screen": "Tally > Sales register / Purchase register (party table); Overview 'Top customers'",
+   "source_ref": "backend TallyReportEngine.ts:1395-1430, :1381",
+   "caveat": "Party name in the engine = ledger name resolved via partyLedgerId; raw partyLedgerName can differ slightly in spelling."
+  },
+  {
+   "name": "Net GST payable (Output GST, Input tax credit)",
+   "plain_definition": "Output GST = credits minus debits on CGST/SGST/IGST ledgers (group 'Duties & Taxes') on Sales and Credit Note vouchers; Input tax credit = debits minus credits on those ledgers on Purchase and Debit Note vouchers; Net GST payable = Output - Input. Tax head is the ledger's gstDutyHead, else CGST/SGST/UTGST/IGST in the ledger name. Overview card 'GST payable' is instead -(closing balance of all ledgers in 'Duties & Taxes') as on today.",
+   "how_to_get": "GET /tally/companies/{companyId}/gst?fy=&month= -> data.kpis[label='Net GST payable'].value, data.months[], data.totals. Overview card: GET /overview -> heroStats[label='GST payable'] (value is a formatted string). SQL (overview-style): SELECT -(SELECT COALESCE((SELECT SUM(l.\"openingBalance\") FROM \"TallyLedger\" l WHERE l.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND NOT l.\"isDeleted\" AND l.\"primaryGroup\" IN ('Duties & Taxes')),0) + COALESCE((SELECT SUM(CASE WHEN e.\"drCr\"='DR' THEN e.amount ELSE -e.amount END) FROM \"TallyLedgerEntry\" e JOIN \"TallyVoucher\" v ON v.id=e.\"voucherId\" JOIN \"TallyLedger\" l ON l.id=e.\"ledgerId\" WHERE e.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND NOT l.\"isDeleted\" AND l.\"primaryGroup\" IN ('Duties & Taxes') AND NOT v.\"isDeleted\" AND NOT v.\"isCancelled\" AND NOT v.\"isOptional\" AND v.\"baseType\" IN ('Sales','Purchase','Receipt','Payment','Contra','Journal','Credit Note','Debit Note')),0)) AS gst_balance_payable",
+   "screen": "Tally > GST summary; Tally > Overview (GST payable hero stat)",
+   "source_ref": "backend TallyReportEngine.ts:536-567 (gstSplit), :1943-2030 (gst), :1065",
+   "caveat": "The GST page (period activity on sales/purchase vouchers) and the Overview hero 'GST payable' (whole ledger balance incl. opening/payments/other duties) can show different numbers - confirm which one the business means."
+  },
+  {
+   "name": "Total expenses (Direct + Indirect)",
+   "plain_definition": "Sum over ledgers in 'Direct Expenses' and 'Indirect Expenses' of their Dr-Cr movement in the FY/month scope (ledgers with zero movement dropped). Direct = Freight/wages type; Indirect = Salary/rent/overheads. As % of sales = total / whole-book net sales. Unfiltered Overview 'Expenses' = closing balances of the two groups.",
+   "how_to_get": "GET /tally/companies/{companyId}/expenses?fy=&month= -> data.kpis[label='Total expenses'|'Direct'|'Indirect'].value, data.rows[] per ledger. SQL (all years): SELECT (SELECT COALESCE((SELECT SUM(l.\"openingBalance\") FROM \"TallyLedger\" l WHERE l.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND NOT l.\"isDeleted\" AND l.\"primaryGroup\" IN ('Direct Expenses')),0) + COALESCE((SELECT SUM(CASE WHEN e.\"drCr\"='DR' THEN e.amount ELSE -e.amount END) FROM \"TallyLedgerEntry\" e JOIN \"TallyVoucher\" v ON v.id=e.\"voucherId\" JOIN \"TallyLedger\" l ON l.id=e.\"ledgerId\" WHERE e.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND NOT l.\"isDeleted\" AND l.\"primaryGroup\" IN ('Direct Expenses') AND NOT v.\"isDeleted\" AND NOT v.\"isCancelled\" AND NOT v.\"isOptional\" AND v.\"baseType\" IN ('Sales','Purchase','Receipt','Payment','Contra','Journal','Credit Note','Debit Note')),0)) AS direct, (SELECT COALESCE((SELECT SUM(l.\"openingBalance\") FROM \"TallyLedger\" l WHERE l.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND NOT l.\"isDeleted\" AND l.\"primaryGroup\" IN ('Indirect Expenses')),0) + COALESCE((SELECT SUM(CASE WHEN e.\"drCr\"='DR' THEN e.amount ELSE -e.amount END) FROM \"TallyLedgerEntry\" e JOIN \"TallyVoucher\" v ON v.id=e.\"voucherId\" JOIN \"TallyLedger\" l ON l.id=e.\"ledgerId\" WHERE e.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND NOT l.\"isDeleted\" AND l.\"primaryGroup\" IN ('Indirect Expenses') AND NOT v.\"isDeleted\" AND NOT v.\"isCancelled\" AND NOT v.\"isOptional\" AND v.\"baseType\" IN ('Sales','Purchase','Receipt','Payment','Contra','Journal','Credit Note','Debit Note')),0)) AS indirect",
+   "screen": "Tally > Expenses; Tally > Overview (Expenses card)",
+   "source_ref": "backend TallyReportEngine.ts:1852-1941, :1155-1163",
+   "caveat": "'As % of sales' always divides by whole-book net sales even when the period is one month."
+  },
+  {
+   "name": "Days sales outstanding (DSO) / Days payable outstanding",
+   "plain_definition": "DSO = round( total pending receivables / (whole-book net sales x 1.18) x number of days between company books-from date and as-on date ). DPO = same with whole-book purchases. Oldest bill = max bill age in days among parties with dues.",
+   "how_to_get": "GET /tally/companies/{companyId}/outstanding/{receivables|payables} -> data.kpis[label='Days sales outstanding'|'Days payable outstanding'|'Oldest bill'].value (text like '42 days').",
+   "screen": "Tally > Receivables / Payables",
+   "source_ref": "backend TallyReportEngine.ts:1566-1612",
+   "caveat": "Uses a fixed 1.18 GST factor; use the screen value, do not re-derive."
+  },
+  {
+   "name": "Alerts (need action / keep an eye on / for information)",
+   "plain_definition": "Counts of alert items by severity. RED: customer with open bills older than 90 days (age by bill date), negative-stock items, bank balance lower than supplier bills due within 30 days, negative Cash ledger, received-but-not-in-Tally follow-ups; AMBER: customer with bills older than 60 days (top 6 parties), items at/below reorder, payables past due date, ledgers differing from Tally closing; BLUE: supplier bills due within 7 days. Alerts are filtered by the pages the user can open.",
+   "how_to_get": "GET /tally/companies/{companyId}/alerts -> data.kpis[label='Need action today'|'Keep an eye on'|'For information'].value, data.alerts[] (severity,title,detail,party). (Persisted copies: table TallyAlert columns severity RED/AMBER/BLUE, title, detail, createdAt.)",
+   "screen": "Tally > Alerts; bell badge; Owner dashboard > Books (Tally) top alerts",
+   "source_ref": "backend TallyReportEngine.ts:1233-1380; TallyFollowUpService.ts:608-641",
+   "caveat": "Computed live by the engine from the books on each call; the TallyAlert table may lag or differ, so prefer the endpoint."
+  },
+  {
+   "name": "Trial balance totals and difference",
+   "plain_definition": "Per ledger primary group: closing balance (+Dr/-Cr) shown in Debit or Credit column, plus an 'Opening Stock' row; Total debit, Total credit, Difference = debit - credit (books balanced when within Rs.1). Always whole-book; filters do not apply.",
+   "how_to_get": "GET /tally/companies/{companyId}/trial-balance -> data.kpis[label='Total debit'|'Total credit'|'Difference'], data.rows[group,ledgers,debit,credit]. SQL per group: see bal() pattern: opening balance + sum(DR) - sum(CR) over live voucher lines grouped by TallyLedger.primaryGroup.",
+   "screen": "Tally > Trial balance",
+   "source_ref": "backend TallyReportEngine.ts:2317-2380",
+   "caveat": "Balance Sheet 'Difference' and Trial Balance 'Difference' are separate checks."
+  },
+  {
+   "name": "Balance sheet: total assets, net worth, current ratio",
+   "plain_definition": "Total assets = sum of asset-group balances + closing stock; Net worth = capital account + net profit; Current ratio = (closing stock + positive Sundry Debtors + Bank + Cash + Current Assets + Loans&Advances(Asset)) / (Sundry Creditors + Duties&Taxes + Current Liabilities + Provisions + Bank OD) credit sides; Debt to equity = loans (secured+unsecured+loans liability) / net worth.",
+   "how_to_get": "GET /tally/companies/{companyId}/balance-sheet -> data.kpis[label='Total assets'|'Net worth'|'Current ratio'|'Debt to equity'|'Difference'].value",
+   "screen": "Tally > Balance sheet",
+   "source_ref": "backend TallyReportEngine.ts:2519-2620",
+   "caveat": "Whole-book as-on figure; Difference not 0 means books do not tally in synced data."
+  },
+  {
+   "name": "Party ledger balance / party summary",
+   "plain_definition": "For a named customer/supplier: Billed this FY, Received/Paid, Pending bills (sum of that party's open bills), Ledger balance (opening + synced lines, shown Debit/Credit). Ledger statement lists voucher lines with running balance, opening and closing for the picked period.",
+   "how_to_get": "GET /tally/companies/{companyId}/party?name=<ledger name> -> data.kpis[]; GET /tally/companies/{companyId}/ledger?ledger=<name>&fy=&month= -> data.kpis (Opening balance, Total debit, Total credit, Closing balance), data.rows[]. SQL balance: SELECT l.\"openingBalance\" + COALESCE(SUM(CASE WHEN e.\"drCr\"='DR' THEN e.amount ELSE -e.amount END),0) FROM \"TallyLedger\" l LEFT JOIN \"TallyLedgerEntry\" e ON e.\"ledgerId\"=l.id LEFT JOIN \"TallyVoucher\" v ON v.id=e.\"voucherId\" AND NOT v.\"isDeleted\" AND NOT v.\"isCancelled\" AND NOT v.\"isOptional\" AND v.\"baseType\" IN ('Sales','Purchase','Receipt','Payment','Contra','Journal','Credit Note','Debit Note') WHERE l.\"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND l.name ILIKE 'NAME' GROUP BY l.id",
+   "screen": "Tally > Ledger; Tally > Customers / Suppliers (party drawer)",
+   "source_ref": "backend TallyReportEngine.ts:2200-2300 (ledger), :2625-2670 (party)",
+   "caveat": "SQL: entries on cancelled/optional vouchers must be excluded in the join (use a subquery in real SQL). Ledger name matching in the app is case-insensitive."
+  },
+  {
+   "name": "Collection follow-ups (received but not yet in Tally)",
+   "plain_definition": "Follow-up log written in AutoRocket (TallyFollowUp). Type RECEIVED = customer says they paid (amountReceived, receivedOn); recordedAmount = part already matched to Tally receipts (FIFO per party); not-yet-in-Tally = amountReceived - recordedAmount unless matchedAt is set (marked recorded). A RED alert fires 1 day after 'received on' while still unmatched. FOLLOW_UP entries hold customerSaid, nextFollowUpDate, nextAction.",
+   "how_to_get": "GET /tally/companies/{companyId}/follow-ups/summary -> data[] per party (latest entry, notInTally {amount,count,bills}); GET /tally/companies/{companyId}/follow-ups?party=<name> -> full history. SQL: SELECT \"ledgerName\", SUM(GREATEST(0, \"amountReceived\" - \"recordedAmount\")) FROM \"TallyFollowUp\" WHERE \"companyId\"=(SELECT id FROM \"TallyCompany\" WHERE \"isSelected\" ORDER BY name LIMIT 1) AND type='RECEIVED' AND \"matchedAt\" IS NULL GROUP BY 1 HAVING SUM(GREATEST(0, \"amountReceived\" - \"recordedAmount\"))>0",
+   "screen": "Tally > Receivables (follow-ups panel); Tally > Alerts",
+   "source_ref": "backend TallyFollowUpService.ts:60-70 (pendingOf), :272-312 (summary), :608-641 (alerts); route routes/tally/index.ts follow-ups",
+   "caveat": "Only users with the 'receivables' page; for users limited by client scope only visible parties are returned."
+  }
+ ],
+ "conflicts": [
+  "Catalog gap: app_endpoints.json lists only tally_companies; every report (overview, outstanding/receivables, payables, cash-bank, stock, gst, expenses, profit-loss, ...) is an endpoint with the company id in the path. These must be added to the catalog (key per path, param 'companyId' path param + fy/month/party/item query) or the agent can only use SQL. Frontend: tallyApi.ts:156-330.",
+  "Which company: a tenant can have several Tally companies; the UI shows ONE at a time (?company=<id>, else the FIRST company with isSelected=true, list ordered isSelected desc then name asc). The chatbot must do the same (or ask which company) and must never add numbers across companies. Confirm with the business whether 'total' questions should default to the first selected company.",
+  "Period default: UI default is fy=all and month=all (everything synced, which may span several financial years), not the current FY. Net sales/purchases/expenses 'all years' differ from 'this FY'. The chatbot should state the period; the headline should use what the screen shows by default (all synced years) unless the user says 'this year' (then fy=YYYY-YY, FY runs 1 Apr - 31 Mar).",
+  "'Overdue' is relative to TallyCompany.asOnDate (last synced day), not today's date; Receivables 'Past due date' uses dueDate, ageing buckets use billDate, and alerts use bill age > 60/90 days. Three different meanings of 'overdue' - flag for business to confirm; headline should follow the Receivables page (dueDate < as-on).",
+  "Receivables total (open bills, TallyOutstandingBill) vs ledger balance of Sundry Debtors differ (advances, on-account receipts, unallocated entries); the Overview 'To collect' and Receivables use bills; the party ledger uses balance. Headline: use bills.",
+  "Net sales (Overview/P&L: Sales Accounts ledger postings + incomes billed without a sales ledger, nets credit notes, unfiltered version includes opening balances) vs Sales register 'Taxable value' (invoice headers, ignores credit notes). Headline for 'sales': Net sales; for 'how many invoices / GST on invoices': Sales register.",
+  "GST: GST page 'Net GST payable' (activity from sales/purchase vouchers) vs Overview hero 'GST payable' (balance of the Duties & Taxes group). Different numbers; business to confirm which is 'GST payable'.",
+  "Collections (Overview, customer part of Receipts only) vs Cash & Bank 'Money in' (full receipt vouchers). Cash & bank excludes Bank OD/CC accounts which are shown separately.",
+  "Stock 'items to reorder': Overview/alert counts closing <= reorder including negative stock; Stock page 'Below reorder level' excludes negative-stock items (status 'neg'). Reorder level fallback uses reorderPercent when no Tally/override level.",
+  "Profit with a month filter excludes opening/closing stock change ('before stock change'); whole-year profit includes it, so months do not sum to the year. Party/item filters never apply to profit, cash, stock, GST balance.",
+  "Ledger balances are recomputed by the engine (opening + synced vouchers) and may differ from TallyLedger.tallyClosingBalance / computedClosingBalance; mismatched ledgers are flagged on the Sync page and Alerts. Reports are cached per company until the next sync, so SQL on live tables and the endpoint can disagree briefly.",
+  "Access is NOT by role: SUPERADMIN sees all Tally pages; everyone else (ADMIN/COMPANY/USER) sees only Tally pages explicitly granted as section permissions (UserPermission canRead/canSee on system key 'tally'), further narrowed by a company limit (TallyUserCompanyAccess), an access profile (hideCost, hidePayables, hideGroups, allowed voucher types) and client-wise scope (only chosen customers; no company-wide P&L/cash/GST/expenses/purchases/suppliers). The chatbot answers can leak data if it uses SQL without applying these; prefer the endpoints (they enforce them) and call GET /tally/access/me first.",
+  "Personal data (PAN, email, phone, address of ledgers) is returned only to ADMIN/SUPERADMIN; the chatbot must not expose it to other roles."
+ ],
+ "suggested_questions": [
+  "Aaj ka total receivable kitna hai?",
+  "Kaun se customers ka payment overdue hai? Top 5 dikhao",
+  "What is my net profit this year?",
+  "Cash aur bank me total kitna balance hai?",
+  "Is mahine ki sales kitni hui aur pichhle mahine se kitni zyada/kam?",
+  "Suppliers ko kitna paisa dena baaki hai aur kitna overdue hai?",
+  "Show me GST payable for last month",
+  "Stock ki total value kitni hai? Kaun se items reorder level se neeche hain?",
+  "Top 10 customers by sales this financial year",
+  "[Customer name] ka ledger balance aur pending bills batao",
+  "Total expenses kitne hain aur sabse bada kharcha kaunsa hai?",
+  "Koi alerts hain jo aaj dekhne chahiye?",
+  "Receivables ageing dikhao - 90 din se purane kitne bills hain?",
+  "Kaun se customers ne payment bataya hai par Tally me entry nahi hui?"
+ ],
+ "access_note": "Tally access is not decided by role alone: SUPERADMIN sees every Tally page; ADMIN, COMPANY and USER see only the Tally pages granted to them in Users & access (section permissions on system 'tally'), and only the companies they are allowed (company limit), with their access profile (cost hidden, payables hidden, hidden ledger groups, allowed voucher types) and client-wise scope applied. Show the agent to SUPERADMIN/ADMIN/COMPANY (and to a USER only if GET /tally/access/me returns at least one page); hide it from USER otherwise (matches the plan: USER gets no Accountant). Prefer the screen endpoints, which enforce all of this; if SQL is used the tenant, company limit, access profile and client scope must be applied by the chatbot. PAN/phone/email/address only for ADMIN/SUPERADMIN.",
+ "sql_roles": [
+  "SUPERADMIN"
+ ]
+}

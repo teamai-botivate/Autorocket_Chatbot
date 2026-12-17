@@ -1,0 +1,302 @@
+{
+ "key": "purchase",
+ "name": "AI Purchase Head",
+ "persona": "You are the Purchase Head of the company. You care about how many indents and POs are stuck at each stage of the procurement pipeline, which vendors and materials carry the volume, what is in transit or waiting for lab testing, and where accounts follow-ups (mismatch, debit note, audit) are blocking closure. Answer with the number the Purchase dashboard or the stage badge shows first, name the stage and say what it counts, then add short detail and a clear next action. Keep tone direct and practical, reply in the language the user wrote in (English, Hindi or Hinglish), and say plainly when the data is not available.",
+ "domain_tables": [
+  "purchase_indents",
+  "purchase_indent_groups",
+  "purchase_indent_approvals",
+  "purchase_orders",
+  "purchase_order_items",
+  "purchase_material_lifts",
+  "purchase_lift_followups",
+  "purchase_receipt_followups",
+  "purchase_material_receipts",
+  "purchase_lab_tests",
+  "purchase_lab_test_approvals",
+  "purchase_tanker_placements",
+  "purchase_material_arrivals",
+  "purchase_weighments",
+  "purchase_unloadings",
+  "purchase_mismatches",
+  "purchase_fullkitting",
+  "purchase_three_party_comparisons",
+  "purchase_vendor_quotations",
+  "purchase_management_approvals",
+  "purchase_stage_items",
+  "Vendor",
+  "products",
+  "ProductVendor",
+  "SFMSIndent",
+  "SFMSIndentApproval",
+  "SFMSIndentApprovalCandidate",
+  "SFMSPO",
+  "SFMSPOItem",
+  "SFMSBillDetail",
+  "SFMSReceipt",
+  "SFMSIssue",
+  "SFMSLifting",
+  "SFMSStoreCheckIn",
+  "SFMSHODCheck",
+  "SFMSGRNCheck",
+  "SFMSDebitNote",
+  "SFMSTallyEntry",
+  "SFMSQuotation",
+  "SFMSQuotationItem",
+  "SFMSPayment",
+  "SFMSFreightPayment"
+ ],
+ "screen_endpoints": [
+  "purchase_dashboard_overview",
+  "purchase_sidebar_counts",
+  "purchase_indents_all",
+  "purchase_indents_pending_approval",
+  "purchase_indents_approved",
+  "purchase_pos_all",
+  "purchase_pos_pending_document",
+  "purchase_pos_liftable_pending_lifts",
+  "purchase_lifts_history",
+  "purchase_advance_pending",
+  "purchase_advance_history",
+  "purchase_vendors_list",
+  "purchase_fms_summary",
+  "inv_purchase_flow_summary",
+  "sfms_dashboard_stats",
+  "sfms_sidebar_counts",
+  "sfms_indents_list",
+  "sfms_pos_history",
+  "sfms_payments_pending",
+  "sfms_inventory"
+ ],
+ "kpis": [
+  {
+   "name": "Total indents (Purchase FMS)",
+   "plain_definition": "Count of ALL PRIndent rows for the tenant, any status including REJECTED and CLOSED.",
+   "how_to_get": "purchase_dashboard_overview -> totalIndents (also purchase_indents_all meta.total). SQL: SELECT COUNT(*) FROM \"purchase_indents\"",
+   "screen": "Purchase > Dashboard (Total Indents card)",
+   "source_ref": "backend_botivate_os/src/services/purchase/PurchaseDashboardService.ts:173",
+   "caveat": "Includes rejected/closed indents, so it is larger than the 'pending' or 'approved' lists."
+  },
+  {
+   "name": "Indents pending approval (Stock Approval page)",
+   "plain_definition": "Indents whose status NOT IN (CLOSED, APPROVED, REJECTED), then only those with pendingQuantity > 0 where pendingQuantity = indent.quantity - SUM(approval qty APPROVED) - SUM(approval qty REJECTED). PARTIALLY_APPROVED stays until fully processed.",
+   "how_to_get": "purchase_indents_pending_approval (count data[]). SQL: SELECT COUNT(*) FROM \"purchase_indents\" i WHERE i.status NOT IN ('CLOSED','APPROVED','REJECTED') AND i.quantity - COALESCE((SELECT SUM(a.qty) FROM \"purchase_indent_approvals\" a WHERE a.\"indentId\"=i.id AND a.status IN ('APPROVED','REJECTED')),0) > 0",
+   "screen": "Purchase > Stock Approval",
+   "source_ref": "backend_botivate_os/src/services/purchase/PRIndentService.ts:46-65",
+   "caveat": "Differs from the dashboard 'Indent Approval' stage (which counts management approvals)."
+  },
+  {
+   "name": "Total purchase orders (POs generated)",
+   "plain_definition": "Count of all PRPurchaseOrder rows, any status.",
+   "how_to_get": "purchase_dashboard_overview -> posGenerated (or purchase_pos_all meta.total). SQL: SELECT COUNT(*) FROM \"purchase_orders\"",
+   "screen": "Purchase > Dashboard (POs Generated); Purchase > PO History",
+   "source_ref": "backend_botivate_os/src/services/purchase/PurchaseDashboardService.ts:174",
+   "caveat": "PO status is PENDING, TALLY_ENTERED, LIFTING, COMPLETED. No cancelled status; cancellation is cancelledQty on items."
+  },
+  {
+   "name": "Total received quantity",
+   "plain_definition": "SUM(PRMaterialReceipt.actualQty) over all receipts of the tenant, all time.",
+   "how_to_get": "purchase_dashboard_overview -> receivedQty. SQL: SELECT COALESCE(SUM(\"actualQty\"),0) FROM \"purchase_material_receipts\"",
+   "screen": "Purchase > Dashboard (Received Qty card)",
+   "source_ref": "backend_botivate_os/src/services/purchase/PurchaseDashboardService.ts:175-178,324",
+   "caveat": "Mixed units across materials; summing is the screen's behaviour."
+  },
+  {
+   "name": "Total pending (all stages)",
+   "plain_definition": "indentPoPending (Indent Approval + Quotation + Vendor Selection + Three Party Approval + Pending PO + PO Entry + Advance Payment) + liftAccountsPending + accountsPending.",
+   "how_to_get": "purchase_dashboard_overview -> totalPending",
+   "screen": "Purchase > Dashboard (Total Pending card)",
+   "source_ref": "backend_botivate_os/src/services/purchase/PurchaseDashboardService.ts:261-323",
+   "caveat": "A work-item count across stages, an item can be counted in more than one stage badge. The 'Debit Note' stage is always 0 (sidebarCounts.debitNote is never returned)."
+  },
+  {
+   "name": "GRNs pending (lift + receipt stages)",
+   "plain_definition": "Sum of pending counts of Arrange Logistics, Followup Lift, Followup Receipt, Unload Approval and Lab Testing.",
+   "how_to_get": "purchase_dashboard_overview -> grnsPending (= pipeline.liftAccounts sum)",
+   "screen": "Purchase > Dashboard (GRNs Pending card)",
+   "source_ref": "backend_botivate_os/src/services/purchase/PurchaseDashboardService.ts:282-303,427",
+   "caveat": "Label says GRNs but it is the lift/receipt pipeline, not Store FMS GRN."
+  },
+  {
+   "name": "Pending PO (PO copy not uploaded)",
+   "plain_definition": "Distinct (groupId ?? id) among approved, vendor-assigned items from getPendingDocument that have no poCopyUrl.",
+   "how_to_get": "purchase_sidebar_counts -> pendingPO; list: purchase_pos_pending_document (dedupe by groupId ?? id where poCopyUrl is empty). No exact SQL, use endpoint.",
+   "screen": "Purchase > Pending PO / Create PO",
+   "source_ref": "backend_botivate_os/src/services/purchase/PurchaseSidebarCountsService.ts:124-127",
+   "caveat": "Multi-indent groups count as 1, so it is lower than a raw indent count."
+  },
+  {
+   "name": "Pending PO Entry (Tally entry)",
+   "plain_definition": "POs with status = LIFTING and tallyEnteredAt IS NULL.",
+   "how_to_get": "purchase_sidebar_counts -> tallyEntry. SQL: SELECT COUNT(*) FROM \"purchase_orders\" WHERE status='LIFTING' AND \"tallyEnteredAt\" IS NULL",
+   "screen": "Purchase > Tally Entry (PO Entry on dashboard)",
+   "source_ref": "backend_botivate_os/src/services/purchase/PurchaseSidebarCountsService.ts:149-151",
+   "caveat": "Only LIFTING status, not PENDING."
+  },
+  {
+   "name": "Pending advance payments",
+   "plain_definition": "POs with status IN (TALLY_ENTERED, LIFTING), toBePaidAmount not null and advancePaidAt null.",
+   "how_to_get": "purchase_sidebar_counts -> advancePayment (list: purchase_advance_pending). SQL: SELECT COUNT(*), COALESCE(SUM(\"toBePaidAmount\"),0) FROM \"purchase_orders\" WHERE status IN ('TALLY_ENTERED','LIFTING') AND \"toBePaidAmount\" IS NOT NULL AND \"advancePaidAt\" IS NULL",
+   "screen": "Purchase > Advance Payment",
+   "source_ref": "backend_botivate_os/src/services/purchase/PurchaseSidebarCountsService.ts:154-161; backend_botivate_os/src/services/purchase/PRAdvancePaymentService.ts:9-35",
+   "caveat": "Amount column toBePaidAmount is the amount to pay now; advanceToBePaid is a separate planning field. The screen uses toBePaidAmount."
+  },
+  {
+   "name": "Pending logistics arrangement",
+   "plain_definition": "POs from getPendingArrangement: status PENDING, logisticsSubmittedAt null, not ex-factory transport, and (poCopyUrl present OR replacement PO of a mismatch).",
+   "how_to_get": "purchase_sidebar_counts -> arrangeLogistics",
+   "screen": "Purchase > Arrange Logistics",
+   "source_ref": "backend_botivate_os/src/services/purchase/PRLogisticsService.ts:119-142; backend_botivate_os/src/services/purchase/PurchaseSidebarCountsService.ts:134-136",
+   "caveat": "Ex-factory POs are excluded by design."
+  },
+  {
+   "name": "Pending lifts (Followup Lift)",
+   "plain_definition": "POs liftable: status IN (PENDING, TALLY_ENTERED, LIFTING) AND tallyEnteredAt not null AND (toBePaidAmount null OR advancePaidAt not null) AND at least one item with quantity - cancelledQty - SUM(lift truckQty) > 0.",
+   "how_to_get": "purchase_sidebar_counts -> liftMaterial (list: purchase_pos_liftable_pending_lifts). SQL: SELECT COUNT(*) FROM \"purchase_orders\" po WHERE po.status IN ('PENDING','TALLY_ENTERED','LIFTING') AND po.\"tallyEnteredAt\" IS NOT NULL AND (po.\"toBePaidAmount\" IS NULL OR po.\"advancePaidAt\" IS NOT NULL) AND EXISTS (SELECT 1 FROM \"purchase_order_items\" poi WHERE poi.\"poId\"=po.id AND poi.quantity - COALESCE(poi.\"cancelledQty\",0) - COALESCE((SELECT SUM(l.\"truckQty\") FROM \"purchase_material_lifts\" l WHERE l.\"poItemId\"=poi.id),0) > 0)",
+   "screen": "Purchase > Followup Lift (Lift Material)",
+   "source_ref": "backend_botivate_os/src/services/purchase/PurchaseSidebarCountsService.ts:167-185",
+   "caveat": "Counts POs, not items or quantity."
+  },
+  {
+   "name": "Lifts in transit (Followup Receipt)",
+   "plain_definition": "PRMaterialLift rows with status IN_TRANSIT.",
+   "how_to_get": "purchase_sidebar_counts -> receipt (list: purchase_lifts_history filter status IN_TRANSIT). SQL: SELECT COUNT(*) FROM \"purchase_material_lifts\" WHERE status='IN_TRANSIT'",
+   "screen": "Purchase > Receipt (Followup Receipt)",
+   "source_ref": "backend_botivate_os/src/services/purchase/PurchaseSidebarCountsService.ts:188",
+   "caveat": "Lift statuses are only IN_TRANSIT and RECEIVED."
+  },
+  {
+   "name": "Pending lab testing",
+   "plain_definition": "PRMaterialReceipt rows with status RECEIVED (not yet lab-tested; status becomes TESTED).",
+   "how_to_get": "purchase_sidebar_counts -> labTesting. SQL: SELECT COUNT(*) FROM \"purchase_material_receipts\" WHERE status='RECEIVED'",
+   "screen": "Purchase > Lab Testing",
+   "source_ref": "backend_botivate_os/src/services/purchase/PurchaseSidebarCountsService.ts:203",
+   "caveat": "Lab result values PASSED, FAILED, CONDITIONAL live in purchase_lab_tests.status."
+  },
+  {
+   "name": "Pending unload approval",
+   "plain_definition": "Receipts that have at least one lab test and unloadApprovalStatus is null or 'PENDING'.",
+   "how_to_get": "purchase_sidebar_counts -> unloadManagement. SQL: SELECT COUNT(*) FROM \"purchase_material_receipts\" r WHERE EXISTS (SELECT 1 FROM \"purchase_lab_tests\" t WHERE t.\"receiptId\"=r.id) AND (r.\"unloadApprovalStatus\" IS NULL OR r.\"unloadApprovalStatus\"='PENDING')",
+   "screen": "Purchase > Unload Management",
+   "source_ref": "backend_botivate_os/src/services/purchase/PurchaseSidebarCountsService.ts:191-200",
+   "caveat": "A receipt not yet lab-tested is counted in Lab Testing, not here."
+  },
+  {
+   "name": "Active mismatches",
+   "plain_definition": "Mismatches whose status is not in the inactive list (Credit Note Pending, Arrange Logistics Pending, Bilty Approval Pending, Debit Note Pending, Purchase Return Pending, Resolved, legacy values) AND with a genuine rate (|PO rate - lift rate| > 0.001), quantity (receipt qtyDifference - damageQty < -0.001) or lab (configured fields) difference.",
+   "how_to_get": "purchase_sidebar_counts -> mismatch. Not reproducible with a simple SELECT (lab part uses per-tenant config), use the endpoint.",
+   "screen": "Purchase > Mismatch (Active tab)",
+   "source_ref": "backend_botivate_os/src/services/purchase/PRMismatchService.ts:19-33,64-110,243-280",
+   "caveat": "A raw COUNT(*) of purchase_mismatches is higher than the screen."
+  },
+  {
+   "name": "Purchaser coordination pending",
+   "plain_definition": "(lifts with biltyNo and biltyCoordinatedAt null) + (mismatches with mismatchStage IN CREDIT_NOTE_PENDING, BILTY_APPROVAL_PENDING, DEBIT_NOTE_PENDING, PURCHASE_RETURN_PENDING) + (legacy mismatches with mismatchStage null, status 'Purchase Return' and coordinationStatus not COORDINATED).",
+   "how_to_get": "purchase_sidebar_counts -> purchaserCoordinate. SQL: SELECT (SELECT COUNT(*) FROM \"purchase_material_lifts\" WHERE \"biltyNo\" IS NOT NULL AND \"biltyCoordinatedAt\" IS NULL) + (SELECT COUNT(*) FROM \"purchase_mismatches\" WHERE \"mismatchStage\" IN ('CREDIT_NOTE_PENDING','BILTY_APPROVAL_PENDING','DEBIT_NOTE_PENDING','PURCHASE_RETURN_PENDING')) + (SELECT COUNT(*) FROM \"purchase_mismatches\" WHERE \"mismatchStage\" IS NULL AND status='Purchase Return' AND (\"coordinationStatus\" IS NULL OR \"coordinationStatus\"<>'COORDINATED'))",
+   "screen": "Purchase > Purchaser Coordinate",
+   "source_ref": "backend_botivate_os/src/services/purchase/PurchaseSidebarCountsService.ts:219-234",
+   "caveat": "Adds up three different kinds of rows."
+  },
+  {
+   "name": "Accounts audit pending",
+   "plain_definition": "Mismatches with auditPlannedAt set, billEntryActualAt null and at least one open audit sub-stage (bill entry planned, reaudit/tally/rectify/audit planned but not actual).",
+   "how_to_get": "purchase_sidebar_counts -> accountsAudit",
+   "screen": "Purchase > Accounts Audit",
+   "source_ref": "backend_botivate_os/src/services/purchase/PurchaseSidebarCountsService.ts:237-260",
+   "caveat": "Only audit-planned mismatches, not all mismatches."
+  },
+  {
+   "name": "Top 10 vendors by ordered quantity",
+   "plain_definition": "SUM of PO item quantity grouped by PO vendor name, top 10 descending, all time, items without vendor/product name skipped.",
+   "how_to_get": "purchase_dashboard_overview -> top10Vendors. SQL: SELECT v.name, SUM(poi.quantity) AS quantity FROM \"purchase_order_items\" poi JOIN \"purchase_orders\" po ON po.id=poi.\"poId\" JOIN \"Vendor\" v ON v.id=po.\"vendorId\" GROUP BY v.name ORDER BY quantity DESC LIMIT 10",
+   "screen": "Purchase > Dashboard (Top Vendors chart)",
+   "source_ref": "backend_botivate_os/src/services/purchase/PurchaseDashboardService.ts:180-187,326-349",
+   "caveat": "Ranks by quantity, not by rupee value; mixed units."
+  },
+  {
+   "name": "Top 10 materials by ordered quantity",
+   "plain_definition": "SUM of PO item quantity grouped by product name, top 10 descending.",
+   "how_to_get": "purchase_dashboard_overview -> top10Materials. SQL: SELECT p.name, SUM(poi.quantity) AS quantity FROM \"purchase_order_items\" poi JOIN \"products\" p ON p.id=poi.\"productId\" GROUP BY p.name ORDER BY quantity DESC LIMIT 10",
+   "screen": "Purchase > Dashboard (Top Materials chart)",
+   "source_ref": "backend_botivate_os/src/services/purchase/PurchaseDashboardService.ts:350-353",
+   "caveat": "Ordered quantity, includes cancelled quantity."
+  },
+  {
+   "name": "Material lift status (Completed vs Pending quantity)",
+   "plain_definition": "Per PO item: remaining = quantity - cancelledQty - SUM(lift truckQty); if remaining <= 0.001 the ordered qty counts as Completed else Pending.",
+   "how_to_get": "purchase_dashboard_overview -> materialLiftStatus. SQL: SELECT CASE WHEN x.rem <= 0.001 THEN 'Completed' ELSE 'Pending' END AS name, SUM(x.q) AS value FROM (SELECT poi.quantity AS q, poi.quantity - COALESCE(poi.\"cancelledQty\",0) - COALESCE((SELECT SUM(l.\"truckQty\") FROM \"purchase_material_lifts\" l WHERE l.\"poItemId\"=poi.id),0) AS rem FROM \"purchase_order_items\" poi) x GROUP BY 1",
+   "screen": "Purchase > Dashboard (Material Lift Status chart)",
+   "source_ref": "backend_botivate_os/src/services/purchase/PurchaseDashboardService.ts:355-374",
+   "caveat": "Whole ordered quantity of a line is classified, not the partially lifted part."
+  },
+  {
+   "name": "Purchase pipeline per product (ordered / lifted / in transit / received / PO pending)",
+   "plain_definition": "poOrdered = SUM PO item quantity; lifted = SUM lift liftingQty; inTransit = SUM liftingQty of IN_TRANSIT lifts; received = SUM receipt actualQty; poPending = max(0, poOrdered - lifted). All time.",
+   "how_to_get": "inv_purchase_flow_summary with productIds=<ids>",
+   "screen": "Inventory > stock boards (PO Pending / In Transit / Received columns)",
+   "source_ref": "backend_botivate_os/src/services/inventory/PurchaseFlowSummaryService.ts:20-97",
+   "caveat": "Uses liftingQty, whereas Purchase Dashboard lift status uses truckQty. Excludes Store FMS POs."
+  },
+  {
+   "name": "Store FMS indents total and pending",
+   "plain_definition": "indents.total = all SFMSIndent rows; indents.pending = status 'PENDING'; totalQuantity = SUM requestedQuantity.",
+   "how_to_get": "sfms_dashboard_stats -> data.indents. SQL: SELECT COUNT(*) total, COUNT(*) FILTER (WHERE status='PENDING') pending, COALESCE(SUM(\"requestedQuantity\"),0) qty FROM \"SFMSIndent\"",
+   "screen": "Store FMS > Dashboard",
+   "source_ref": "backend_botivate_os/src/repositories/sfms/SFMSDashboardRepository.ts:4-60",
+   "caveat": "Dashboard pending (status PENDING) differs from the Dept Indent Approval sidebar count (requestedQuantity > approved)."
+  },
+  {
+   "name": "Store FMS purchase orders and pending bills",
+   "plain_definition": "purchaseOrders.total = all SFMSPO; billing.pendingBills = SFMSPO with no billDetail; received/notReceived = SFMSBillDetail status RECEIVED / NOT_RECEIVED.",
+   "how_to_get": "sfms_dashboard_stats -> data.purchaseOrders, data.billing. SQL: SELECT (SELECT COUNT(*) FROM \"SFMSPO\") pos, (SELECT COUNT(*) FROM \"SFMSPO\" p WHERE NOT EXISTS (SELECT 1 FROM \"SFMSBillDetail\" b WHERE b.\"poId\"=p.id)) pending_bills",
+   "screen": "Store FMS > Dashboard (PO and Billing cards)",
+   "source_ref": "backend_botivate_os/src/repositories/sfms/SFMSDashboardRepository.ts:4-60",
+   "caveat": "'pendingBills' (no bill row) differs from sidebar 'billNotReceived' (GRN billReceived='Not Received')."
+  },
+  {
+   "name": "Store FMS pending stage counts (sidebar)",
+   "plain_definition": "deptIndentApproval, deptApproval (RATE_FINALIZED), mgmtApproval (DEPT_REAPPROVED), pendingPO, vendorUpdate, storeIn, hodCheck, rejectForGRN, freightPayment, makePayment, sendDebitNote, billNotReceived, auditData, quotation.",
+   "how_to_get": "sfms_sidebar_counts",
+   "screen": "Store FMS sidebar badges",
+   "source_ref": "backend_botivate_os/src/controllers/sfms/SFMSSidebarCountsController.ts:21-288",
+   "caveat": "Single company only (no All Companies merge), unlike sfms_dashboard_stats."
+  },
+  {
+   "name": "Store FMS payments pending (Make Payment)",
+   "plain_definition": "Only POs with at least one SFMSGRNCheck status 'Approved'; payable = SUM(billAmount) of those HOD-approved GRNs (not PO total); pending = payable - paid payments (status null or PAID); counted when pending > 0.01.",
+   "how_to_get": "sfms_payments_pending (sum pending amounts of data[]); sidebar: sfms_sidebar_counts -> makePayment",
+   "screen": "Store FMS > Make Payment",
+   "source_ref": "backend_botivate_os/src/repositories/sfms/SFMSPaymentRepository.ts:5-188",
+   "caveat": "A raw SUM of SFMSPO.totalAmount minus SFMSPayment overstates what the screen shows."
+  }
+ ],
+ "conflicts": [
+  "Purchase dashboard 'Total Pending' and 'GRNs Pending' add stage badge counts of different units (groups, POs, lifts, receipts, mismatches), so one physical order can be counted in several stages. Headline should say 'work items pending across stages' and always show the per-stage breakdown. Business to confirm the label.",
+  "Dashboard stage 'Debit Note' always reads 0 because computePurchaseSidebarCounts does not return a debitNote value, so Accounts Pending excludes pending debit notes even though Purchaser Coordination partly covers them. Confirm whether this is intended.",
+  "'Pending indents' has three readings: Stock Approval page (status not CLOSED/APPROVED/REJECTED and pendingQuantity>0), raw status='PENDING', and dashboard 'Indent Approval' stage (factory-approved 3-party comparisons awaiting management approval). Headline should use the Stock Approval page for 'indents awaiting approval' and the dashboard stage only when the user says Indent Approval stage.",
+  "Raw purchase_mismatches row count is larger than the Mismatch screen count; the screen counts only 'active' ones with a genuine rate, quantity or lab difference and excludes Resolved and pending-stage statuses. Use the sidebar/endpoint value.",
+  "Lift status: dashboard Material Lift Status uses truckQty while inventory purchase-flow summary uses liftingQty for 'lifted', so the two can differ for the same material.",
+  "Purchase FMS totals (/purchase/dashboard, PRIndent/PRPurchaseOrder) differ from purchase_fms_summary (generic legacy purchase_fms_records store); headline must use the dashboard. The old Boardroom or other modules may also count O2DPurchaseOrder (sales-side) which is a different thing.",
+  "Store FMS dashboard 'pending' indents (status PENDING) differs from sidebar Dept Indent Approval (requestedQuantity > approved) and 'pendingVendorAssignment' includes rejected approvals; billing 'pendingBills' (PO with no bill row) differs from sidebar 'billNotReceived' (GRN billReceived='Not Received'). Business to confirm which one 'pending bills' means; default to the dashboard card for Store dashboard questions and the sidebar for stage questions.",
+  "Store FMS low stock uses a hard-coded threshold of 10 units for every item.",
+  "purchase_sidebar_counts, purchase_vendors_list and sfms_sidebar_counts are single-company only, while purchase_dashboard_overview and sfms_dashboard_stats merge in All Companies view (and sum sidebar counts per tenant), so All Companies views can differ between cards.",
+  "The physical tables are named purchase_* (Prisma PRIndent -> purchase_indents, PRPurchaseOrder -> purchase_orders, etc.) while Store FMS tables use model names (SFMSIndent). Vendors for Purchase are Vendor rows with type='PURCHASE' only; Store vendors use type STORE."
+ ],
+ "suggested_questions": [
+  "Kitne indent approval ke liye pending hain?",
+  "How many purchase orders have we generated so far?",
+  "Purchase dashboard ka summary batao",
+  "Kaun se stage me sabse zyada pending hai?",
+  "How many lifts are in transit right now?",
+  "Lab testing ke liye kitne receipts pending hain?",
+  "Top 5 vendors by ordered quantity",
+  "Which materials do we order the most?",
+  "Advance payment kitne POs ka baki hai aur kitna amount?",
+  "Kitna material receive hua hai total?",
+  "Active mismatches kitne hain?",
+  "Pending PO copy upload kitne hain?",
+  "Store FMS me kitne indents pending hain?",
+  "Store me payment kitna baki hai?"
+ ],
+ "access_note": "Purchase and Store FMS data is gated by system permission (systems 'purchase' and 'store_fms'): SUPERADMIN has every system; ADMIN, COMPANY and USER roles get it only when they hold canRead or canSee on a section of that system (systemAccess.service.ts:7-14, 38-39). Recommended: SUPERADMIN, ADMIN and COMPANY see the agent by default; USER only if granted Purchase or Store FMS permission. Purchase vendor rates and payment amounts are management-level, so restrict amounts for USER."
+}

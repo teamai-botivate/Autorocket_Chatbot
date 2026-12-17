@@ -54,7 +54,7 @@ def _scoped_select(t: Table, cat: Catalog, tenant_id: str) -> str:
         where = f'{_q("tenantId")} = {lit}'
     else:
         fk, parent_name, ref = t.via  # type: ignore[misc]
-        parent = cat.tables[parent_name]
+        parent = cat.parent(parent_name)
         pw = f'{_q("tenantId")} = {lit}'
         if parent.soft_delete:
             pw += f" AND {_q(parent.soft_delete)} IS NULL"

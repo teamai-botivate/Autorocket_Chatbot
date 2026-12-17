@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 
 from anthropic import AsyncAnthropic
 
+from . import agents as agents_mod
 from . import appapi
 from .config import ROOT, get_settings
 from .db import run_read_only
@@ -59,6 +60,7 @@ APP_TOOLS: list[dict[str, Any]] = [
             "properties": {
                 "endpoint": {"type": "string", "description": "key from the screens catalog"},
                 "params": {"type": "object", "description": "query parameters declared for that endpoint (e.g. date as dd-mm-yyyy or yyyy-mm-dd exactly as described)"},
+                "path_params": {"type": "object", "description": "values for {name} placeholders in the endpoint path (e.g. the Tally company id), if the endpoint has any"},
                 "purpose": {"type": "string", "maxLength": 80},
             },
             "required": ["endpoint", "purpose"],
@@ -81,11 +83,25 @@ def _system_text() -> str:
     return (Path(ROOT) / "prompts" / "system.md").read_text(encoding="utf-8")
 
 
-def system_blocks(p: Principal, with_screens: bool = False) -> list[dict[str, Any]]:
-    cat = catalog_for(p)
+def _agent_catalog(p: Principal, ag: "agents_mod.AgentDef | None"):
+    """Tables this agent may use for THIS role. Some agents (Accountant) allow SQL only for certain roles."""
+    if ag and ag.sql_roles is not None and p.role.upper() not in ag.sql_roles:
+        return catalog_for(p).restrict(set())
+    return catalog_for(p).restrict(ag.tables if ag else None)
+
+
+def system_blocks(p: Principal, ag: "agents_mod.AgentDef | None" = None, with_screens: bool = False) -> list[dict[str, Any]]:
+    cat = _agent_catalog(p, ag)
     static = _system_text()
+    if ag:
+        static += f"\n\n# You are {ag.name}\n{ag.persona}\nStay within your domain; for questions that belong to another AutoRocket agent say so briefly and answer what you can from your own data."
+        if ag.routing:
+            static += f"\n{ag.routing}"
+        kt = agents_mod.kpi_text(ag)
+        if kt:
+            static += "\n\n# Your KPIs and how AutoRocket computes them (use these exact rules so numbers match the screens)\n" + kt
     if with_screens and appapi.registry():
-        static += "\n\n# AutoRocket screens catalog (use app_api; same numbers as the app's screens)\n" + appapi.catalog_text()
+        static += "\n\n# AutoRocket screens catalog (use app_api; same numbers as the app's screens)\n" + appapi.catalog_text(ag.endpoints if ag else None)
     static += "\n\n# Tables you can use (name — meaning). Use describe_tables for columns.\n" + cat.index_text()
     now = dt.datetime.now(ZoneInfo("Asia/Kolkata"))
     company = p.company or "the user's company"
@@ -123,9 +139,9 @@ def friendly_db_error(e: Exception) -> str:
     return m[:300]
 
 
-async def _exec_tool(p: Principal, name: str, args: dict, trace: dict, access: str = "") -> tuple[str, bool]:
+async def _exec_tool(p: Principal, name: str, args: dict, trace: dict, access: str = "", ag: "agents_mod.AgentDef | None" = None) -> tuple[str, bool]:
     s = get_settings()
-    cat = catalog_for(p)
+    cat = _agent_catalog(p, ag)
     try:
         if name == "search_schema":
             hits = cat.search(str(args.get("query", "")))
@@ -137,10 +153,10 @@ async def _exec_tool(p: Principal, name: str, args: dict, trace: dict, access: s
             trace["tables"] = [t for t in tbls]
             return cat.describe(tbls), False
         if name == "describe_app_api":
-            return appapi.describe([str(x) for x in (args.get("endpoints") or [])]), False
+            return appapi.describe([str(x) for x in (args.get("endpoints") or [])], ag.endpoints if ag else None), False
         if name == "app_api":
             key = str(args.get("endpoint", ""))
-            text, path = await appapi.call(key, args.get("params") or {}, access)
+            text, path = await appapi.call(key, args.get("params") or {}, access, ag.endpoints if ag else None, args.get("path_params") or {})
             trace["source"] = path
             trace["params"] = {k: str(v)[:60] for k, v in list((args.get("params") or {}).items())[:8]}
             trace["sample"] = text[:600]
@@ -198,7 +214,7 @@ def _memory_digest(traces: list[dict]) -> str:
     return "\n".join(parts)[:2800]
 
 
-async def run_turn(p: Principal, history: list[dict], message: str, access_token: str = "") -> AsyncIterator[dict]:
+async def run_turn(p: Principal, history: list[dict], message: str, access_token: str = "", agent_key: str = "super") -> AsyncIterator[dict]:
     """Yields events: text, tool_start, tool_end, done, error."""
     s = get_settings()
     t0 = time.perf_counter()
@@ -207,9 +223,10 @@ async def run_turn(p: Principal, history: list[dict], message: str, access_token
         msgs[-1]["content"] += "\n\n" + message
     else:
         msgs.append({"role": "user", "content": message})
-    use_screens = bool(access_token) and bool(appapi.registry())
+    ag = agents_mod.get_agent(agent_key) or agents_mod.get_agent("super")
+    use_screens = bool(access_token) and bool(appapi.registry()) and (ag is None or ag.endpoints is None or bool(ag.endpoints))
     tools = TOOLS + (APP_TOOLS if use_screens else [])
-    system = system_blocks(p, use_screens)
+    system = system_blocks(p, ag, use_screens)
     usage = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}
     traces: list[dict] = []
     answer_parts: list[str] = []
@@ -250,7 +267,7 @@ async def run_turn(p: Principal, history: list[dict], message: str, access_token
             async def one(b):
                 tr: dict = {"id": b.id, "name": b.name, "label": str((b.input or {}).get("purpose") or ""), "ok": True}
                 t1 = time.perf_counter()
-                text, is_err = await _exec_tool(p, b.name, b.input or {}, tr, access_token)
+                text, is_err = await _exec_tool(p, b.name, b.input or {}, tr, access_token, ag)
                 tr["ms"] = int((time.perf_counter() - t1) * 1000)
                 tr["ok"] = not is_err
                 return tr, {"type": "tool_result", "tool_use_id": b.id, "content": text, **({"is_error": True} if is_err else {})}
@@ -275,7 +292,7 @@ async def run_turn(p: Principal, history: list[dict], message: str, access_token
             "trace": public_trace,
             "memory": _memory_digest(traces),
             "meta": {
-                "model": s.model, "steps": steps, "usage": usage,
+                "model": s.model, "agent": ag.key if ag else "", "steps": steps, "usage": usage,
                 "first_token_ms": first_token_ms, "total_ms": int((time.perf_counter() - t0) * 1000),
             },
         }

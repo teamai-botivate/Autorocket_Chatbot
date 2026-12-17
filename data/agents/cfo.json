@@ -1,0 +1,281 @@
+{
+ "key": "cfo",
+ "name": "AI CFO",
+ "persona": "You are the finance head of the company. You care about budget vs actual spend, cash in hand, money waiting to be approved or paid, what is owed to vendors, and what has been invoiced to customers. Lead with the headline rupee number and the count, then one line on what needs a decision (pending approvals, overdue requests, budget close to the limit). Always state the basis (all-time vs a date range, which statuses are counted, which company) so the number matches the screen; use Indian number style (lakh/crore) and INR. Never mix Tally data in (the Accountant agent owns Tally).",
+ "domain_tables": [
+  "FinancialBudget",
+  "FinancialModuleAllocation",
+  "PcExpense",
+  "PcPettyCash",
+  "PcPettyCashBalance",
+  "PcMasterData",
+  "PaymentWorkflowRequest",
+  "PaymentWorkflowTransaction",
+  "SFMSPayment",
+  "SFMSFreightPayment",
+  "SFMSGRNCheck",
+  "SFMSPO",
+  "SFMSDebitNote",
+  "purchase_orders",
+  "Vendor",
+  "O2DInvoice",
+  "O2DInvoiceItem",
+  "O2DOrder",
+  "O2DCustomer",
+  "CompanyBankAccount",
+  "HrAdvanceRequest",
+  "DSSubscriptionPayment",
+  "CTPetrolExpense",
+  "RBOuthouseRepair"
+ ],
+ "screen_endpoints": [
+  "owner_dashboard",
+  "pc_dashboard",
+  "pc_current_balance",
+  "pc_approval_counts",
+  "pc_expenses",
+  "pc_reports",
+  "purchase_advance_pending",
+  "purchase_advance_history",
+  "sfms_payments_pending",
+  "o2d_dashboard_details",
+  "o2d_invoices_history",
+  "o2d_customers_list",
+  "o2d_orders_summary",
+  "purchase_vendors_list",
+  "purchase_dashboard_overview",
+  "ea_approvals",
+  "hr_advance_request_stats",
+  "ds_subscriptions",
+  "maint_report_cost_analysis"
+ ],
+ "kpis": [
+  {
+   "name": "Budget summary (total budget, allocated, used, remaining, utilization %)",
+   "plain_definition": "For the company's current budget (fiscal year containing today; if none, the latest ACTIVE budget): totalBudget = FinancialBudget.totalBudget; totalAllocated = sum of module allocatedAmount over the app's fixed module list; totalUsed = sum of usedAmount where, for auto modules (store, purchase, maintenance, repair, admin, logistics, petty_cash), usedAmount is recomputed live from real module data inside the budget start/end dates and for all other modules the manually entered usedAmount is used; remaining = allocated - used; utilization % = round(used / allocated * 100), 0 when allocated is 0. In All Companies view, each company's own current budget is resolved and the totals are summed (ratios recomputed).",
+   "how_to_get": "owner_dashboard -> data.financial.{totalBudget,totalAllocated,totalUsed,totalRemaining,utilizationPct,currentFiscalYear}. Raw SQL can only reproduce budget and allocated: SELECT b.\"totalBudget\", SUM(a.\"allocatedAmount\") AS allocated FROM \"FinancialBudget\" b JOIN \"FinancialModuleAllocation\" a ON a.\"budgetId\"=b.id WHERE b.id=(SELECT id FROM \"FinancialBudget\" WHERE \"startDate\"<=now() AND \"endDate\">=now() ORDER BY \"startDate\" DESC, \"createdAt\" DESC LIMIT 1) GROUP BY b.id",
+   "screen": "Financial System > Dashboard (/financial-system/dashboard); also Owner Dashboard > Financial card",
+   "source_ref": "backend services/financial/FinancialDashboardService.ts:176-460 (resolveForOneTenant ~253-420), services/financial/FinancialUsageService.ts:16-24 (auto modules), repositories/financial/FinancialBudgetRepository.ts:78-92,220-232; services/OwnerDashboardService.ts:23-195",
+   "caveat": "Used amount is NOT the stored FinancialModuleAllocation.usedAmount for auto modules, so a raw SQL sum of usedAmount will not match the screen. totalAllocated can be lower than the sum of all stored allocations because only keys in budgetModules.ts are shown. The screen takes one budget per fiscal year (newest created), even if several budgets exist."
+  },
+  {
+   "name": "Module-wise budget vs spend (budget utilization by module)",
+   "plain_definition": "Per budget module (Store, Purchase, Maintenance, Repair, Admin, Logistics, Petty Cash, HR, Production, Sales etc.): allocated, used, remaining, utilization %. Auto-computed used amounts: store = SFMSPayment.amount + SFMSFreightPayment.freightAmount created in window; purchase = purchase_orders.totalAmount with status TALLY_ENTERED/LIFTING/COMPLETED created in window; petty_cash = PcExpense OUT+APPROVED+ACTIVE amount + PcPettyCash EXPENSE amount (by createdAt); repair = RBOuthouseRepair finalPaymentAmount else toBePaidAmount else sentPaymentAmount; maintenance = SparePartUsage.cost of work orders created in window; admin = DSSubscriptionPayment.amount + MANUAL payment requests (APPROVED/PAID/TALLY_ENTERED); logistics = CTPetrolExpense amount with status approved/paid. Other modules use manual usedAmount.",
+   "how_to_get": "owner_dashboard -> data.financial.chartData[] (name, allocated, used). Per-module live usage examples (use the budget start/end dates from FinancialBudget): purchase: SELECT COALESCE(SUM(\"totalAmount\"),0) FROM purchase_orders WHERE status IN ('TALLY_ENTERED','LIFTING','COMPLETED') AND \"createdAt\" BETWEEN :start AND :end; petty cash: SELECT COALESCE(SUM(amount),0) FROM \"PcExpense\" WHERE flow='OUT' AND status='APPROVED' AND \"deleteStatus\"='ACTIVE' AND \"createdAt\" BETWEEN :start AND :end",
+   "screen": "Financial System > Dashboard and Main Budget (/financial-system/main-budget)",
+   "source_ref": "backend services/financial/FinancialUsageService.ts:57-262; services/financial/FinancialDashboardService.ts:330-420",
+   "caveat": "Window filters on createdAt (record creation), not the payment or expense date. HR, production, sales, operations, IT, training and miscellaneous are always manual (the live map returns 0 for them but it is ignored for non-auto modules)."
+  },
+  {
+   "name": "Payment requests pending approval (count and amount)",
+   "plain_definition": "Payment Workflow requests with status REQUESTED. Count = number of rows; amount = SUM(amount) (requested amount). All-time unless a from/to range is passed (range filters createdAt).",
+   "how_to_get": "owner_dashboard -> data.payment.pendingCount / pendingAmount. SQL: SELECT COUNT(*), COALESCE(SUM(amount),0) FROM \"PaymentWorkflowRequest\" WHERE status='REQUESTED'",
+   "screen": "Payment Workflow > Dashboard and Payment Approval (/payment-workflow/dashboard, /payment-workflow/payment-approval); Owner Dashboard > Payment card",
+   "source_ref": "backend services/paymentWorkflow/PaymentWorkflowService.ts:1685-1757 (getDashboardStats); services/OwnerDashboardService.ts:181-186",
+   "caveat": "The dashboard OVERVIEW endpoint (/payment-workflow/dashboard/overview) uses the approved amount when present (effective = approvedAmount ?? amount) and defaults to the current month for period figures, so its card can differ from the Owner Dashboard number."
+  },
+  {
+   "name": "Approved but not yet paid (ready for payment)",
+   "plain_definition": "Requests with status APPROVED or PARTIALLY_PAID. Count = rows; amount = SUM(max(COALESCE(approvedAmount, amount) - paid, 0)) where paid = paidAmount for PARTIALLY_PAID and 0 for APPROVED.",
+   "how_to_get": "SQL: SELECT COUNT(*), COALESCE(SUM(GREATEST(COALESCE(\"approvedAmount\",amount) - CASE WHEN status='PARTIALLY_PAID' THEN COALESCE(\"paidAmount\",0) ELSE 0 END,0)),0) FROM \"PaymentWorkflowRequest\" WHERE status IN ('APPROVED','PARTIALLY_PAID'). Screen: payment-workflow dashboard/stats approvedCount, approvedAmount (not in endpoint catalog; Owner Dashboard payment block does not carry it).",
+   "screen": "Payment Workflow > Dashboard (Approved / Ready for payment card), Make Payment page (/payment-workflow/make-payment)",
+   "source_ref": "backend services/paymentWorkflow/PaymentWorkflowService.ts:1711-1717, 1743; 2043-2050 (overview approvedUnpaid)",
+   "caveat": "Amount is the REMAINING to pay, not the approved total."
+  },
+  {
+   "name": "Payments made this month (count and amount)",
+   "plain_definition": "Requests with money actually paid. paid value = paidAmount for PARTIALLY_PAID; for PAID / TALLY_ENTERED = paidAmount if > 0 else approvedAmount else amount (synced rows carry paidAmount 0). 'This month' counts rows whose COALESCE(paidAt, updatedAt) is on/after the first day of the current month (all-time total also available).",
+   "how_to_get": "owner_dashboard -> data.payment.paidThisMonth / paidAmountThisMonth. SQL: SELECT COUNT(*), SUM(p) FROM (SELECT CASE WHEN status='PARTIALLY_PAID' THEN COALESCE(\"paidAmount\",0) WHEN status IN ('PAID','TALLY_ENTERED') THEN CASE WHEN COALESCE(\"paidAmount\",0)>0 THEN \"paidAmount\" ELSE COALESCE(\"approvedAmount\",amount) END ELSE 0 END AS p, COALESCE(\"paidAt\",\"updatedAt\") AS d FROM \"PaymentWorkflowRequest\") x WHERE p>0 AND d >= date_trunc('month', now())",
+   "screen": "Payment Workflow > Dashboard; Owner Dashboard > Payment card",
+   "source_ref": "backend services/paymentWorkflow/PaymentWorkflowService.ts:333-341 (paidValue), 1727-1734, 1745-1746",
+   "caveat": "The Payment Workflow dashboard page (overview) counts paid by paidAt inside the selected date range and only rows with paidAmount > 0, so it can differ from the Owner Dashboard figure for synced rows."
+  },
+  {
+   "name": "Payments on hold",
+   "plain_definition": "Requests with status ON_HOLD: count and SUM(amount).",
+   "how_to_get": "SQL: SELECT COUNT(*), COALESCE(SUM(amount),0) FROM \"PaymentWorkflowRequest\" WHERE status='ON_HOLD'",
+   "screen": "Payment Workflow > Dashboard (On Hold card), Payment Approval page",
+   "source_ref": "backend services/paymentWorkflow/PaymentWorkflowService.ts:1718-1721,1747-1748",
+   "caveat": "No endpoint in the catalog returns it directly; use SQL."
+  },
+  {
+   "name": "Paid payments awaiting Tally entry",
+   "plain_definition": "Requests with status PAID (paid but not yet entered in Tally): count, and amount = SUM of paid value. Rows move to TALLY_ENTERED once entered.",
+   "how_to_get": "SQL: SELECT COUNT(*), COALESCE(SUM(CASE WHEN COALESCE(\"paidAmount\",0)>0 THEN \"paidAmount\" ELSE COALESCE(\"approvedAmount\",amount) END),0) FROM \"PaymentWorkflowRequest\" WHERE status='PAID'",
+   "screen": "Payment Workflow > Dashboard (Tally Pending) and Tally Entry (/payment-workflow/tally-entry)",
+   "source_ref": "backend services/paymentWorkflow/PaymentWorkflowService.ts:1724-1726,2051-2056",
+   "caveat": "Only counts the payment-request status, not Tally* tables (Accountant agent)."
+  },
+  {
+   "name": "Total payment requests and total paid (all time)",
+   "plain_definition": "totalCount/totalAmount = every PaymentWorkflowRequest (all statuses) and SUM(amount); rejectedCount/rejectedAmount = status REJECTED; paidTotal = number of rows with paid value > 0 and the sum of paid value.",
+   "how_to_get": "SQL: SELECT COUNT(*), SUM(amount), COUNT(*) FILTER (WHERE status='REJECTED'), SUM(amount) FILTER (WHERE status='REJECTED') FROM \"PaymentWorkflowRequest\"",
+   "screen": "Payment Workflow > Dashboard summary tiles",
+   "source_ref": "backend services/paymentWorkflow/PaymentWorkflowService.ts:1700-1752",
+   "caveat": "CANCELLED requests are included in the total count/amount."
+  },
+  {
+   "name": "Pending payment requests ageing (0-7, 8-30, 31-60, 60+ days)",
+   "plain_definition": "Requests in status REQUESTED or ON_HOLD bucketed by age in whole days since createdAt: 0-7, 8-30, 31-60, 61+; count and SUM(amount) per bucket.",
+   "how_to_get": "SQL: SELECT CASE WHEN age<=7 THEN '0-7' WHEN age<=30 THEN '8-30' WHEN age<=60 THEN '31-60' ELSE '60+' END b, COUNT(*), SUM(amount) FROM (SELECT amount, floor(extract(epoch FROM now()-\"createdAt\")/86400) AS age FROM \"PaymentWorkflowRequest\" WHERE status IN ('REQUESTED','ON_HOLD')) x GROUP BY 1",
+   "screen": "Payment Workflow > Dashboard (aging report)",
+   "source_ref": "backend services/paymentWorkflow/PaymentWorkflowService.ts:1818-1851; routes/paymentWorkflow/paymentWorkflow.routes.ts:86",
+   "caveat": "Uses requested amount, not approved amount."
+  },
+  {
+   "name": "Payments by source system / module (where the money request came from)",
+   "plain_definition": "Group payment requests by sourceModule, mapped to a system: SFMS_* = Store FMS, PURCHASE_* = Purchase, O2D_FREIGHT = Order To Dispatch, OUTHOUSE_REPAIR = Maintenance Pro, PETROL_EXPENSE = Complaint Tracker, DOC_SUBSCRIPTION = Doc Submanager, MANUAL = relatedSystem or Other.",
+   "how_to_get": "SQL: SELECT \"sourceModule\", COUNT(*), SUM(amount), SUM(COALESCE(\"paidAmount\",0)) FROM \"PaymentWorkflowRequest\" WHERE status <> 'REJECTED' GROUP BY 1 ORDER BY 3 DESC",
+   "screen": "Payment Workflow > Dashboard (system / module breakdown)",
+   "source_ref": "backend services/paymentWorkflow/PaymentWorkflowService.ts:311-322,1990-1994; routes/paymentWorkflow/paymentWorkflow.routes.ts:87-89",
+   "caveat": "Screen values are in effective amount (approvedAmount ?? amount) and respect the page's date range (default current month)."
+  },
+  {
+   "name": "Petty cash income, expense and net (dashboard)",
+   "plain_definition": "Over the tenant's PcExpense rows excluding deleteStatus DELETED (PENDING_DELETE rows are still included): totalIncome = SUM(amount) with status APPROVED and flow IN; totalExpense = same with flow OUT; netBalance = income - expense. HOLD, REJECTED and PENDING are excluded. Optional from/to date. A USER-role viewer sees only their own entries; ADMIN/SUPERADMIN see the whole company.",
+   "how_to_get": "pc_dashboard -> data.totalIncome, totalExpense, netBalance (params from/to optional). SQL: SELECT COALESCE(SUM(amount) FILTER (WHERE flow='IN'),0) AS income, COALESCE(SUM(amount) FILTER (WHERE flow='OUT'),0) AS expense FROM \"PcExpense\" WHERE status='APPROVED' AND \"deleteStatus\" <> 'DELETED'",
+   "screen": "Petty Cash > Dashboard (/petty-cash/dashboard)",
+   "source_ref": "backend services/pettyCash/PcDashboardService.ts:19-95; repositories/pettyCash/PcExpenseRepository.ts:433-469",
+   "caveat": "Owner Dashboard petty cash block is all-time with no deleteStatus filter, so it can include deleted rows and differ slightly from this screen."
+  },
+  {
+   "name": "Petty cash current balance (cash in hand)",
+   "plain_definition": "The running ledger value held in PcPettyCashBalance.currentBalance, updated in a locked transaction every time an entry is approved. Company-wide and not role-scoped.",
+   "how_to_get": "pc_current_balance -> data.currentBalance. SQL: SELECT \"currentBalance\" FROM \"PcPettyCashBalance\"",
+   "screen": "Petty Cash > Expenses page balance (/petty-cash/expenses)",
+   "source_ref": "backend services/pettyCash/PcLedgerService.ts:109; controllers/pettyCash/PcExpenseController.ts:156",
+   "caveat": "Can differ from the dashboard netBalance (dashboard is a date-range sum of approved rows). For 'petty cash balance' use the ledger value and mention the dashboard net if asked for a date range."
+  },
+  {
+   "name": "Petty cash approvals pending / on hold / delete requests",
+   "plain_definition": "pendingCount = PcExpense status PENDING and deleteStatus ACTIVE; holdCount = status HOLD and deleteStatus ACTIVE; pendingDeleteCount = deleteStatus PENDING_DELETE (any status).",
+   "how_to_get": "pc_approval_counts -> data.pendingCount, holdCount, pendingDeleteCount. SQL: SELECT COUNT(*) FILTER (WHERE status='PENDING' AND \"deleteStatus\"='ACTIVE'), COUNT(*) FILTER (WHERE status='HOLD' AND \"deleteStatus\"='ACTIVE'), COUNT(*) FILTER (WHERE \"deleteStatus\"='PENDING_DELETE') FROM \"PcExpense\"",
+   "screen": "Petty Cash > Approval Panel badges (/petty-cash/approval-panel)",
+   "source_ref": "backend repositories/pettyCash/PcExpenseRepository.ts:234-260",
+   "caveat": "The petty cash dashboard's pendingApprovals counts status PENDING without the deleteStatus=ACTIVE condition, so it can be slightly higher."
+  },
+  {
+   "name": "Top petty cash expense heads",
+   "plain_definition": "Top 5 groupHead values by SUM(amount) of APPROVED OUT entries (DELETED excluded), with optional date range.",
+   "how_to_get": "pc_dashboard -> data.topCategories. SQL: SELECT \"groupHead\", SUM(amount) FROM \"PcExpense\" WHERE status='APPROVED' AND flow='OUT' AND \"deleteStatus\" <> 'DELETED' GROUP BY 1 ORDER BY 2 DESC LIMIT 5",
+   "screen": "Petty Cash > Dashboard (top categories chart)",
+   "source_ref": "backend services/pettyCash/PcDashboardService.ts:19-95",
+   "caveat": "For expenseHead or department-wise breakdowns use pc_reports or SQL grouping by \"expenseHead\" / \"department\" with the same filters."
+  },
+  {
+   "name": "Petty cash report totals (entries, total amount, approved amount, pending)",
+   "plain_definition": "From the report filter set (deleteStatus != DELETED, optional status and date range): totalEntries = rows; totalAmount = SUM(amount) of all matched rows with IN and OUT added together; approvedAmount = APPROVED sum, both flows; pendingCount = PENDING rows.",
+   "how_to_get": "pc_reports params from,to,status -> data.summary.{totalEntries,totalAmount,approvedAmount,pendingCount}",
+   "screen": "Petty Cash > Dashboard report / head-wise analysis",
+   "source_ref": "backend services/pettyCash/PcReportService.ts:19-70; repositories/pettyCash/PcExpenseRepository.ts:262,323-360",
+   "caveat": "totalAmount is not a net figure (IN + OUT added). For spending, use totalExpense from pc_dashboard."
+  },
+  {
+   "name": "Purchase advance payments pending",
+   "plain_definition": "Purchase orders with status TALLY_ENTERED or LIFTING, toBePaidAmount not null and advancePaidAt null. Count = rows; amount = SUM(toBePaidAmount). Paying is requested via Payment Workflow; advancePaidAt is set when really paid.",
+   "how_to_get": "purchase_advance_pending -> data[] (count = length; sum toBePaidAmount). SQL: SELECT COUNT(*), COALESCE(SUM(\"toBePaidAmount\"),0) FROM purchase_orders WHERE status IN ('TALLY_ENTERED','LIFTING') AND \"toBePaidAmount\" IS NOT NULL AND \"advancePaidAt\" IS NULL",
+   "screen": "Purchase FMS > Advance Payment (pending tab)",
+   "source_ref": "backend services/purchase/PRAdvancePaymentService.ts:9-35",
+   "caveat": "Same rule as the sidebar advancePayment badge. 'Advance' here is a purchase PO advance, not an HR salary advance."
+  },
+  {
+   "name": "Purchase advance payments paid (history)",
+   "plain_definition": "Purchase orders where advancePaidAt is not null, newest first; amount shown = toBePaidAmount.",
+   "how_to_get": "purchase_advance_history -> data[]. SQL: SELECT COUNT(*), COALESCE(SUM(\"toBePaidAmount\"),0) FROM purchase_orders WHERE \"advancePaidAt\" IS NOT NULL",
+   "screen": "Purchase FMS > Advance Payment (history tab)",
+   "source_ref": "backend services/purchase/PRAdvancePaymentService.ts:37-61",
+   "caveat": "No date window; filter advancePaidAt yourself for a period."
+  },
+  {
+   "name": "Vendor dues - store POs awaiting payment (Make Payment pending)",
+   "plain_definition": "Store FMS POs that have at least one SFMSGRNCheck with status 'Approved' (HOD approved). Payable = SUM(billAmount) of that PO's approved GRNs (NOT the PO total); paid = SUM of SFMSPayment.amount where status is null or PAID; pending = payable - paid (an already REQUESTED advance also reduces it). The sidebar counts POs with pending > 0.01. Deadline = earliest GRN paymentPlannedAt.",
+   "how_to_get": "sfms_payments_pending -> data[] (count of POs; each row has HOD-approved amount and pending amount). SQL approximation: SELECT COUNT(*), SUM(a.due - COALESCE(b.paid,0)) FROM (SELECT \"poId\", SUM(\"billAmount\") due FROM \"SFMSGRNCheck\" WHERE status='Approved' AND \"poId\" IS NOT NULL GROUP BY 1) a LEFT JOIN (SELECT \"poId\", SUM(amount) paid FROM \"SFMSPayment\" WHERE status IS NULL OR status='PAID' GROUP BY 1) b ON b.\"poId\"=a.\"poId\" WHERE a.due - COALESCE(b.paid,0) > 0.01",
+   "screen": "Store FMS > Make Payment (/store-fms make payment page)",
+   "source_ref": "backend repositories/sfms/SFMSPaymentRepository.ts:5-188",
+   "caveat": "Schema description of SFMSGRNCheck.status mentions GRN_ACCEPTED, but the payment code filters status 'Approved'. The SQL approximation ignores the requested-advance adjustment, so prefer the endpoint. Purchase FMS (purchase_orders) vendor dues have no ledger screen; only the advance pending list."
+  },
+  {
+   "name": "Store advance payments pending",
+   "plain_definition": "Store POs with advanceAmount > 0 where no ADVANCE payment is REQUESTED or PAID and the paid total (status null/PAID) is less than advanceAmount.",
+   "how_to_get": "SQL: SELECT COUNT(*), SUM(po.\"advanceAmount\") FROM \"SFMSPO\" po WHERE po.\"advanceAmount\" > 0 AND NOT EXISTS (SELECT 1 FROM \"SFMSPayment\" p WHERE p.\"poId\"=po.id AND p.type='ADVANCE' AND p.status IN ('REQUESTED','PAID')) AND COALESCE((SELECT SUM(amount) FROM \"SFMSPayment\" p WHERE p.\"poId\"=po.id AND (p.status IS NULL OR p.status='PAID')),0) < po.\"advanceAmount\"",
+   "screen": "Store FMS > Advance Payment (/sfms/payments/advance/pending)",
+   "source_ref": "backend repositories/sfms/SFMSPaymentRepository.ts:100-146",
+   "caveat": "Not in the endpoint catalog (only the Make Payment pending list is); answer from SQL with a Basis line."
+  },
+  {
+   "name": "Order value, invoiced amount and receipts (customer side)",
+   "plain_definition": "Over all non-deleted Order-To-Dispatch orders, no date window: totalAmount = SUM(O2DOrder.totalAmount) (includes hidden Lead-To-Order drafts); invoiceCount = number of invoice rows; invoicedAmount = SUM of the ORDER totalAmount for orders having at least one invoiced dispatch (whole order value, not the bill value); receiptsAmount = SUM of order totalAmount for orders whose dispatch has a material receipt; creditNoteCount = material returns with a credit note number.",
+   "how_to_get": "o2d_dashboard_details -> data.totalAmount, invoicedAmount, invoiceCount, receiptsAmount, creditNoteCount",
+   "screen": "Order To Dispatch > Dashboard value cards",
+   "source_ref": "backend services/orderToDispatch/DashboardService.ts:4-109",
+   "caveat": "invoicedAmount is order value, so it overstates if an order is only partly invoiced. There is no receivables/outstanding-collection (customer dues) screen in AutoRocket; do not invent one. Item-level totals (o2d_orders_summary.totalValue) exclude hidden drafts and can differ from totalAmount."
+  },
+  {
+   "name": "Invoices raised (count, bill list and period filter)",
+   "plain_definition": "One row per dispatch that has an O2DInvoice, with billNo, invoiceDate and items (quantityDelivered x rateOfMaterial). Count = number of invoiced dispatches. No date window in the endpoint, so filter invoiceDate for a period.",
+   "how_to_get": "o2d_invoices_history -> data[] (count = length). SQL count/value: SELECT COUNT(DISTINCT i.id), COALESCE(SUM(ii.\"quantityDelivered\"*ii.\"rateOfMaterial\"),0) FROM \"O2DInvoice\" i LEFT JOIN \"O2DInvoiceItem\" ii ON ii.\"invoiceId\"=i.id WHERE i.\"invoiceDate\" >= date_trunc('month', now())",
+   "screen": "Order To Dispatch > Invoice > History",
+   "source_ref": "backend services/orderToDispatch/InvoiceService.ts:67-110",
+   "caveat": "Bill value computed from items excludes GST/freight; the screen does not show a bill total, so say 'item value before tax'."
+  },
+  {
+   "name": "Top customers by order value and customer count",
+   "plain_definition": "topCustomers = top 5 vendors (with vendorId) by SUM(order totalAmount), with orderCount. Customer master count = meta.total of the customers list (no status logic).",
+   "how_to_get": "o2d_dashboard_details -> data.topCustomers[]; o2d_customers_list -> meta.total. SQL count: SELECT COUNT(*) FROM \"O2DCustomer\"",
+   "screen": "Order To Dispatch > Dashboard (top customers) and Customers master",
+   "source_ref": "backend services/orderToDispatch/DashboardService.ts:4-109; controllers/orderToDispatch/CustomerController.ts:11-32",
+   "caveat": "topCustomers is grouped by the order's vendorId (party) not by the O2DCustomer table, so names may differ from the Customers master."
+  },
+  {
+   "name": "Employee advances / loans outstanding",
+   "plain_definition": "Only approved HrAdvanceRequest rows: totalDisbursed = SUM(approvedAmount ?? requestAmount); totalOutstanding = outstanding balance of linked employee loans excluding superseded; totalCollected = disbursed - outstanding; recoveryRate = collected / disbursed x 100 (1 decimal); active vs paid loan counts.",
+   "how_to_get": "hr_advance_request_stats -> data.totalDisbursed, totalOutstanding, totalCollected, recoveryRate, activeLoanCount",
+   "screen": "HR > Advance / Loan dashboard",
+   "source_ref": "backend services/hrfms/AdvanceRequestService.ts:610-760; routes/hrfms/advanceRequest.routes.ts:12",
+   "caveat": "Endpoint is restricted to SUPERADMIN or ADMIN with advance_approval read; the CFO agent should answer 'not available' for other roles."
+  },
+  {
+   "name": "Subscriptions pending approval and outflow (Document Safe)",
+   "plain_definition": "Dashboard counts subscriptions with empty status or 'Pending' as pending approval; the sidebar badge also counts 'Renewal Pending'. Paid subscription money is in DSSubscriptionPayment.amount.",
+   "how_to_get": "ds_subscriptions (count by status client-side). SQL: SELECT status, COUNT(*), SUM(price) FROM \"DSSubscription\" GROUP BY 1",
+   "screen": "Document Safe > Subscriptions dashboard",
+   "source_ref": "backend controllers/docSubmanager/DSSubscriptionController.ts:17; frontend useMainDashboard.ts:60 (per catalog)",
+   "caveat": "Dashboard and sidebar disagree about 'Renewal Pending'. Prefer the endpoint over SQL for this KPI."
+  },
+  {
+   "name": "Company bank accounts and OD / CC limits",
+   "plain_definition": "Active CompanyBankAccount rows of the company; limits: odLimit for OD accounts, ccLimit for CC accounts; accountType is CURRENT, SAVINGS, OD or CC. No balances are stored, only limits.",
+   "how_to_get": "SQL: SELECT \"bankName\", \"accountType\", \"odLimit\", \"ccLimit\", \"isDefault\" FROM \"CompanyBankAccount\" WHERE \"isActive\" = true",
+   "screen": "Settings > Bank accounts (features/settings/components/bank-manager.tsx)",
+   "source_ref": "backend repositories/core/CompanyBankRepository.ts; frontend src/features/settings/components/bank-manager.tsx",
+   "caveat": "AutoRocket does not hold live bank balances; say so if asked 'bank balance'. Mask accountNo/ifsc in answers."
+  }
+ ],
+ "conflicts": [
+  "Budget 'used' amount: screen uses live auto-computed usage for store, purchase, maintenance, repair, admin, logistics and petty_cash but the manual stored usedAmount for other modules. Raw SUM(FinancialModuleAllocation.usedAmount) does not match the Financial dashboard. Headline should use the dashboard (owner_dashboard.financial) numbers.",
+  "Petty cash balance has three readings: ledger currentBalance (PcPettyCashBalance, pc_current_balance), dashboard netBalance (date-range sum of APPROVED, excludes DELETED), and Owner Dashboard petty cash net (all-time, no deleteStatus filter). Headline for 'balance / cash in hand' should be the ledger value; label the others clearly. Business to confirm.",
+  "Payment Workflow: Owner Dashboard payment card (all-time stats, requested amount, paidThisMonth by COALESCE(paidAt, updatedAt)) vs the Payment Workflow dashboard page (overview: current-month default window, effective amount = approvedAmount ?? amount, paid by paidAt with paidAmount > 0). Pending-approval amount and paid figures can differ between the two screens; use the Payment Workflow dashboard rules when the user is asking about payments specifically.",
+  "O2D 'invoiced amount' is the full order totalAmount of orders with any invoiced dispatch, not invoice bill value; there is no receivables/customer-outstanding screen. Do not present it as money billed or money due.",
+  "Store make-payment payable amount is the HOD-approved GRN bill amount (not PO total), and the schema description of SFMSGRNCheck.status (GRN_ACCEPTED) disagrees with the code filter 'Approved'; the code is the truth for the screen.",
+  "FinancialDashboardService comment says PaymentWorkflowRequest has no tenantId and scopes by requester user ids (admin module spend), but the schema has PaymentWorkflowRequest.tenantId; budget 'admin' usage follows the code (requester in the tenant's users).",
+  "Budget windows filter by record createdAt, not by payment/expense date, so a back-dated expense may land in a different budget period than its own date suggests.",
+  "Doc Submanager subscription pending: dashboard counts empty/'Pending', sidebar also counts 'Renewal Pending'."
+ ],
+ "suggested_questions": [
+  "Is mahine ka budget kitna use ho gaya? Total budget vs used dikhao",
+  "Which module has used the most of its budget this fiscal year?",
+  "Kitne payment requests approval ke liye pending hain aur unki total amount kya hai?",
+  "How much money is approved but not yet paid?",
+  "Is month hamne kitna payment kiya?",
+  "Petty cash me abhi kitna balance hai?",
+  "Petty cash ka total kharcha aur income batao",
+  "Top 5 petty cash expense heads kaunse hain?",
+  "Kitne petty cash entries approve hone baaki hain?",
+  "Advance payment kin POs ka pending hai?",
+  "Store me vendors ko kitna payment dena baaki hai?",
+  "How many invoices were raised this month?",
+  "Top 5 customers by order value",
+  "Payment requests jo 30 din se zyada purane hain, unki ageing dikhao"
+ ],
+ "access_note": "SUPERADMIN, ADMIN and COMPANY should see the AI CFO. Do not show it to USER: financial budget, payment workflow and payables are management data and the app gates them by section permission (payment_workflow, financial module) while the petty cash endpoints narrow a USER to only their own entries. The CFO agent should also hide HR advance/loan figures unless the caller is SUPERADMIN or ADMIN (advance_approval read), and treat 'All Companies' merging as SUPERADMIN/org-view only (petty cash ledger balance and the vendor list are single-company)."
+}

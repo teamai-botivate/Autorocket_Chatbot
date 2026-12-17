@@ -11,7 +11,7 @@ const SUGGESTIONS = [
   "Which tasks are overdue, by person?",
   "Leads created this month by source",
 ];
-let token = "", company = "", convs = [], current = null, busy = false, abortCtl = null, charts = [];
+let token = "", company = "", convs = [], current = null, busy = false, abortCtl = null, charts = [], agents = [], agentKey = null;
 
 /* ---------- storage ---------- */
 function load() { try { convs = JSON.parse(localStorage.getItem(STORE) || "[]"); } catch (e) { convs = []; } }
@@ -38,9 +38,11 @@ async function boot() {
     token = await getSession();
     $("gate").hidden = true; $("status").textContent = "";
     const m = await (await fetch("/api/meta", { headers: { Authorization: "Bearer " + token } })).json().catch(() => ({}));
-    $("modelTag").textContent = m.model || ""; $("who").textContent = (m.name || "") + (m.role ? " · " + String(m.role).toLowerCase() : "") + (company ? " · " + company : "");
+    $("modelTag").textContent = "Backend ready"; $("who").textContent = (m.name || "") + (m.role ? " · " + String(m.role).toLowerCase() : "") + (company ? " · " + company : "");
+    const ag = await (await fetch("/api/agents", { headers: { Authorization: "Bearer " + token } })).json().catch(() => ({}));
+    agents = ag.agents || [];
     if (!convs.length) load();
-    renderConvs(); renderMessages();
+    renderAgentNav(); renderHome(); route();
   } catch (e) {
     if (e.needKey) { $("gate").hidden = false; if ($("keyIn").value) $("keyErr").textContent = "Wrong access key"; }
     else $("status").textContent = e.message;
@@ -167,30 +169,68 @@ function renderMessages() {
   });
   box.scrollTop = box.scrollHeight;
 }
+function agentOf(key) { return agents.find((a) => a.key === key); }
 function renderWelcome(box) {
-  const w = el("div", "welcome"); w.append(el("h2", null, "AutoRocket AI"), el("p", null, "Ask anything about your company's data. Answers come from your live AutoRocket records (read-only)."));
-  const s = el("div", "sugs"); SUGGESTIONS.forEach((q) => { const b = el("button", null, q); b.type = "button"; b.onclick = () => { $("input").value = q; send(); }; s.append(b); });
+  const a = agentOf(agentKey) || { name: "AutoRocket AI", icon: "🚀", color: "#4f39f6", tagline: "", suggestions: SUGGESTIONS };
+  const w = el("div", "welcome"); const ic = el("div", "agent-ico", a.icon); ic.style.background = a.color;
+  w.append(ic, el("h2", null, a.name), el("p", null, (a.tagline ? a.tagline + ". " : "") + "Ask anything about your company's data. Answers come from your live AutoRocket records (read-only) and match the AutoRocket screens."));
+  const s = el("div", "sugs"); (a.suggestions && a.suggestions.length ? a.suggestions : SUGGESTIONS).forEach((q) => { const b = el("button", null, q); b.type = "button"; b.onclick = () => { $("input").value = q; send(); }; s.append(b); });
   w.append(s); box.append(w);
 }
 function renderConvs() {
   const box = $("convList"); box.textContent = ""; const q = $("search").value.trim().toLowerCase();
-  convs.filter((c) => !q || (c.title || "").toLowerCase().includes(q)).forEach((c) => {
+  convs.filter((c) => (!agentKey || (c.agent || "super") === agentKey) && (!q || (c.title || "").toLowerCase().includes(q))).forEach((c) => {
     const row = el("div", "conv" + (current && current.id === c.id ? " on" : "")), del = el("button", null, "🗑");
     row.append(el("span", "t", c.title || "New chat")); del.title = "Delete";
-    del.onclick = (e) => { e.stopPropagation(); if (!confirm("Delete this chat?")) return; convs = convs.filter((x) => x.id !== c.id); if (current && current.id === c.id) current = null; save(); renderConvs(); renderMessages(); $("chatTitle").textContent = "AutoRocket AI"; };
-    row.onclick = () => { if (busy) return; current = c; $("chatTitle").textContent = c.title || "Chat"; $("sidebar").classList.remove("open"); renderConvs(); renderMessages(); };
+    del.onclick = (e) => { e.stopPropagation(); if (!confirm("Delete this chat?")) return; convs = convs.filter((x) => x.id !== c.id); if (current && current.id === c.id) current = null; save(); renderConvs(); renderMessages(); };
+    row.onclick = () => { if (busy) return; if (location.hash !== "#/agent/" + (c.agent || "super")) { pendingConv = c.id; location.hash = "#/agent/" + (c.agent || "super"); return; } current = c; $("chatTitle").textContent = (agentOf(agentKey) || {}).name || "Chat"; closeNav(); renderConvs(); renderMessages(); };
     row.append(del); box.append(row);
   });
 }
-function newChat() { if (busy) return; current = null; $("chatTitle").textContent = "AutoRocket AI"; $("status").textContent = ""; renderConvs(); renderMessages(); $("sidebar").classList.remove("open"); $("input").focus(); }
+function newChat() { if (busy) return; current = null; $("status").textContent = ""; renderConvs(); renderMessages(); closeNav(); $("input").focus(); }
+let pendingConv = null;
+function closeNav() { $("sidebar").classList.remove("open"); $("backdrop").classList.remove("on"); }
+function renderAgentNav() {
+  const nav = $("agentNav"); nav.textContent = "";
+  agents.forEach((a) => {
+    const b = el("button", "nav-link" + (a.key === agentKey ? " active" : "")); b.type = "button";
+    const ic = el("span", "nav-ico", a.icon); ic.style.background = a.color; b.append(ic, el("span", null, a.name));
+    b.onclick = () => { if (busy) return; location.hash = "#/agent/" + a.key; };
+    nav.append(b);
+  });
+}
+function renderHome() {
+  const g = $("agentGrid"); g.textContent = "";
+  agents.forEach((a) => {
+    const c = el("div", "advisor-card"), ic = el("div", "advisor-icon", a.icon); ic.style.background = a.color;
+    const body = el("div"); body.append(el("h3", "advisor-title", a.name), el("p", "advisor-subtitle", a.tagline));
+    body.append(el("div", "advisor-label", "Try asking"));
+    const tags = el("div", "advisor-tags"); (a.suggestions || []).slice(0, 3).forEach((q) => tags.append(el("div", "advisor-tag", "• " + q))); body.append(tags);
+    const open = el("button", "advisor-action", "Open Workspace"); open.type = "button"; open.onclick = () => { location.hash = "#/agent/" + a.key; };
+    c.append(ic, body, open); g.append(c);
+  });
+}
+function route() {
+  const m = /^#\/agent\/([a-z_]+)/.exec(location.hash);
+  const a = m && agentOf(m[1]);
+  if (!a) {
+    agentKey = null; current = null; $("home").hidden = false; $("workspace").hidden = true; $("chatsBox").hidden = true;
+    $("eyebrow").textContent = "Manufacturing AI Command Center"; $("chatTitle").textContent = "Choose an AutoRocket AI department advisor";
+    $("subtitle").hidden = false; renderAgentNav(); closeNav(); return;
+  }
+  agentKey = a.key; $("home").hidden = true; $("workspace").hidden = false; $("chatsBox").hidden = false; $("subtitle").hidden = true;
+  $("eyebrow").textContent = "AI Agent Workspace"; $("chatTitle").textContent = a.name;
+  current = pendingConv ? (convs.find((c) => c.id === pendingConv) || null) : null; pendingConv = null;
+  renderAgentNav(); renderConvs(); renderMessages(); closeNav();
+}
 
 /* ---------- streaming ---------- */
 function setBusy(b) { busy = b; $("sendBtn").hidden = b; $("stopBtn").hidden = !b; $("input").disabled = b; }
 function friendlyTool(t) { return t.name === "app_api" ? (t.label || "Reading the AutoRocket screen") : t.name === "describe_app_api" ? "Reading screen rules" : t.name === "run_sql" ? (t.label || "Querying your data") : t.name === "describe_tables" ? "Reading table definitions" : "Finding the right tables"; }
 async function send() {
-  const text = $("input").value.trim(); if (busy || !text) return;
+  const text = $("input").value.trim(); if (busy || !text || !agentKey) return;
   $("status").textContent = "";
-  if (!current) { current = { id: uid(), title: text.slice(0, 48), ts: Date.now(), messages: [] }; convs.unshift(current); $("chatTitle").textContent = current.title; }
+  if (!current) { current = { id: uid(), agent: agentKey, title: text.slice(0, 48), ts: Date.now(), messages: [] }; convs.unshift(current); }
   const history = current.messages.filter((m) => !m.error).slice(-20).map((m) => ({ role: m.role, content: m.content, memory: m.memory || undefined }));
   current.messages.push({ role: "user", content: text });
   $("input").value = ""; autosize(); renderConvs();
@@ -228,7 +268,7 @@ async function stream(text, history) {
   const drain = () => new Promise((ok) => { finished = true; if (shown >= live.content.length) { if (timer) { clearInterval(timer); timer = null; } paint(); ok(); } else { drainOk = ok; kick(); } });
   abortCtl = new AbortController();
   try {
-    const res = await fetch("/api/chat", { method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: JSON.stringify({ message: text, history, company }), signal: abortCtl.signal });
+    const res = await fetch("/api/chat", { method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: JSON.stringify({ message: text, history, company, agent: current.agent || agentKey }), signal: abortCtl.signal });
     if (res.status === 401) { token = ""; await boot(); throw new Error("Session expired. Please send again."); }
     if (!res.ok) { let m = "Request failed (" + res.status + ")"; try { const j = await res.json(); m = j.detail || j.message || m; } catch (e) { /* none */ } throw new Error(m); }
     const rd = res.body.getReader(), dec = new TextDecoder(); let buf = "";
@@ -258,7 +298,9 @@ function autosize() { const t = $("input"); t.style.height = "auto"; t.style.hei
 
 document.addEventListener("DOMContentLoaded", () => {
   $("newBtn").onclick = newChat;
-  $("menuBtn").onclick = () => $("sidebar").classList.toggle("open");
+  $("menuBtn").onclick = () => { $("sidebar").classList.toggle("open"); $("backdrop").classList.toggle("on"); };
+  $("backdrop").onclick = closeNav;
+  window.addEventListener("hashchange", () => { if (token) route(); });
   $("search").oninput = renderConvs;
   $("composer").onsubmit = (e) => { e.preventDefault(); send().catch((er) => { $("status").textContent = er.message; setBusy(false); }); };
   $("stopBtn").onclick = () => { if (abortCtl) abortCtl.abort(); };

@@ -4180,5 +4180,199 @@
   "frontend_ref": "frontend_botivate_os/src/features/order2dispatch/services/order2dispatchApi.ts:229 (customerApi list)",
   "source_ref": "backend_botivate_os/src/routes/orderToDispatch/customer.routes.ts:9, src/controllers/orderToDispatch/CustomerController.ts:11-32",
   "module": "sales_dispatch"
+ },
+ {
+  "key": "tally_overview",
+  "method": "GET",
+  "path": "/tally/companies/{id}/overview",
+  "title": "Tally Command Center overview: hero sentence, KPIs (sales, purchases, receivables, payables, cash...), trend, ageing, top parties",
+  "use_when": "'tally overview', 'total sales this FY', 'kitna receivable hai', 'net profit', 'accounts summary'",
+  "params": [
+   {
+    "name": "fy",
+    "in": "query",
+    "required": false,
+    "type": "string",
+    "desc": "financial year 'YYYY-YY' e.g. 2026-27; omitted/invalid = 'all' (all synced data). UI omits it when 'all'."
+   },
+   {
+    "name": "month",
+    "in": "query",
+    "required": false,
+    "type": "string",
+    "desc": "'YYYY-MM' (must be inside fy); omitted = whole period"
+   },
+   {
+    "name": "party",
+    "in": "query",
+    "required": false,
+    "type": "string",
+    "desc": "ledger name; narrows party-level KPIs (company-wide KPIs flagged companyWide ignore it)"
+   },
+   {
+    "name": "item",
+    "in": "query",
+    "required": false,
+    "type": "string",
+    "desc": "stock item name"
+   }
+  ],
+  "response_hint": "{success,data:{hero:[{text,bold}],heroStats:[{label,value,href}],kpis:[{label,value,format,sub,delta,tone,warn,companyWide,href}],trend,ageingTitle,ageing:{d0_30,d31_60,d61_90,d90plus}|null,topPartiesTitle,topParties:[{label,value}],moneyInOut,expenseMix,upcoming,reorder:[StockRow],latest:[VoucherRow]}} - headline numbers are in data.kpis (read by label) and heroStats.",
+  "definitions": "TallyReportEngine overview (services/tally/reports/TallyReportEngine.ts), filters parsed by filtersOf (services/tally/TallyReportService.ts:58-69): fy and month must match ^\\d{4}-\\d{2}$ else 'all'. Data comes from the synced Tally books (summary tables), not live Tally; meta.asOn / syncedAt show freshness (GET /tally/companies/:id/meta). The kpis list depends on the viewer's team (management/accounts/sales/purchase/store/tax) and access profile; KPIs and pages hidden by the profile are omitted. Indian FY = April to March.",
+  "role_access": "tallyPage('overview') guard = user must hold the Tally 'overview' section permission; company must be in their allowed companyIds; access profile can hide voucher kinds, ledger groups, cost and payables; client-wise scope can limit to certain customers.",
+  "frontend_ref": "frontend_botivate_os/src/features/tally/server/api/tallyApi.ts:258",
+  "source_ref": "routes/tally/index.ts:440; controllers/tally/TallyReportController.ts:49-62; services/tally/TallyReportService.ts:58",
+  "module": "exec_pc_misc"
+ },
+ {
+  "key": "tally_outstanding",
+  "method": "GET",
+  "path": "/tally/companies/{id}/outstanding/{kind}",
+  "title": "Tally outstanding bills: receivables (kind=receivables) or payables (kind=payables) by party with ageing and overdue",
+  "use_when": "'customers se kitna paisa lena hai', 'total outstanding receivable', 'overdue payments from parties', 'supplier ko kitna dena hai', 'ageing'",
+  "params": [
+   {
+    "name": "party",
+    "in": "query",
+    "required": false,
+    "type": "string",
+    "desc": "ledger name to narrow to one party"
+   },
+   {
+    "name": "fy",
+    "in": "query",
+    "required": false,
+    "type": "string",
+    "desc": "accepted but outstanding bills are NOT date-filtered by fy/month in the engine (only party is applied)"
+   },
+   {
+    "name": "month",
+    "in": "query",
+    "required": false,
+    "type": "string",
+    "desc": "as above"
+   }
+  ],
+  "response_hint": "{success,data:{kind:'R'|'P',asOn,kpis:[{label,value,...}],ageing:{d0_30,d31_60,d61_90,d90plus},upcoming,parties:[{party,gstin,amount,overdue,oldest,overdueDays,bills:[{ref,date,due,age,amount,pending,overdue,overdueDays}]}]}} parties sorted by overdue desc then amount desc.",
+  "definitions": "TallyReportEngine.outstanding (TallyReportEngine.ts:1528-1570): bills = pending outstanding bills from TallyOutstandingBill (rebuilt after each sync). total = SUM(pending); overdue bills = due date < asOn (asOn = last synced date, not today); party.amount = SUM(pending), party.overdue = SUM(pending) of bills past due; age = days from bill date to asOn; ageing buckets use bill AGE (0-30, 31-60, 61-90, 90+) not days overdue. Only bills with pending amount are present.",
+  "role_access": "tallyPage('receivables') for kind=receivables, 'payables' for payables; profile hidePayables blocks payables; client-wise scope limits parties.",
+  "frontend_ref": "frontend_botivate_os/src/features/tally/server/api/tallyApi.ts:269",
+  "source_ref": "routes/tally/index.ts:603-; controllers/tally/TallyReportController.ts:71-80; services/tally/reports/TallyReportEngine.ts:1528",
+  "module": "exec_pc_misc"
+ },
+ {
+  "key": "tally_sales_purchase_register",
+  "method": "GET",
+  "path": "/tally/companies/{id}/registers/{kind}",
+  "title": "Tally Sales or Purchase register: totals, monthly chart, by voucher type, party-wise, invoice list",
+  "use_when": "'total sales', 'sales register', 'purchase register', 'party wise sales', 'kis party ko kitni sale hui', 'GST sales invoices'",
+  "params": [
+   {
+    "name": "fy",
+    "in": "query",
+    "required": false,
+    "type": "string",
+    "desc": "'YYYY-YY' or omit for all"
+   },
+   {
+    "name": "month",
+    "in": "query",
+    "required": false,
+    "type": "string",
+    "desc": "'YYYY-MM' or omit"
+   },
+   {
+    "name": "party",
+    "in": "query",
+    "required": false,
+    "type": "string",
+    "desc": "ledger name"
+   },
+   {
+    "name": "item",
+    "in": "query",
+    "required": false,
+    "type": "string",
+    "desc": "stock item name"
+   }
+  ],
+  "response_hint": "{success,data:{kind,periodLabel,kpis[],monthly:{labels,series},itemBars:[{label,value}],parties:[{party,count,last,taxable,total,share,tag}],tags?,totals:{count,taxable,total},byType:[{type,count,taxable,total,share}],invoices:[VoucherRow {date,vtype,no,party,amount,taxable,tax,narration,key,ref}]}}",
+  "definitions": "TallyReportEngine register (services/tally/reports/TallyReportEngine.ts) over synced vouchers of base type Sales (or Purchase) within fy/month. totals.total = invoice amount incl. tax, totals.taxable = before tax. Credit notes are handled separately (netSales in overview). Period default = all synced data when fy omitted.",
+  "role_access": "tallyPage('sales') for sales and 'purchase' for purchase (byKind map); access profile types limit visible voucher kinds.",
+  "frontend_ref": "frontend_botivate_os/src/features/tally/server/api/tallyApi.ts:262",
+  "source_ref": "routes/tally/index.ts:446-451; controllers/tally/TallyReportController.ts:63-70",
+  "module": "exec_pc_misc"
+ },
+ {
+  "key": "tally_cash_bank",
+  "method": "GET",
+  "path": "/tally/companies/{id}/cash-bank",
+  "title": "Tally cash and bank: balances, money in/out chart, transactions",
+  "use_when": "'bank balance', 'cash in hand tally', 'cash flow this month', 'receipts and payments'",
+  "params": [
+   {
+    "name": "fy",
+    "in": "query",
+    "required": false,
+    "type": "string",
+    "desc": "'YYYY-YY' or omit"
+   },
+   {
+    "name": "month",
+    "in": "query",
+    "required": false,
+    "type": "string",
+    "desc": "'YYYY-MM' or omit"
+   }
+  ],
+  "response_hint": "{success,data:{kpis[],inOut:{labels,series},balanceTrend,rows:[VoucherRow]}}",
+  "definitions": "TallyReportEngine.cashBank over TallyLedgerMonthly summary (services/tally/TallySummaryService.ts) for cash/bank group ledgers; balances as of last synced date.",
+  "role_access": "tallyPage('cashbank').",
+  "frontend_ref": "frontend_botivate_os/src/features/tally/server/api/tallyApi.ts:277",
+  "source_ref": "routes/tally/index.ts:509-; controllers/tally/TallyReportController.ts:99-101",
+  "module": "exec_pc_misc"
+ },
+ {
+  "key": "tally_alerts",
+  "method": "GET",
+  "path": "/tally/companies/{id}/alerts",
+  "title": "Tally alerts: overdue parties, low stock, mismatches etc. with severity",
+  "use_when": "'tally alerts', 'what needs attention in accounts', 'overdue parties list'",
+  "params": [
+   {
+    "name": "fy",
+    "in": "query",
+    "required": false,
+    "type": "string",
+    "desc": "'YYYY-YY' or omit"
+   },
+   {
+    "name": "month",
+    "in": "query",
+    "required": false,
+    "type": "string",
+    "desc": "'YYYY-MM' or omit"
+   }
+  ],
+  "response_hint": "{success,data:{kpis[],alerts:[{severity:'red'|'amber'|'blue',page,title,detail,party?,href?}]}}",
+  "definitions": "TallyReportEngine.alerts; counts surface in meta.badges {alerts,overdueParties,reorderItems} from GET /tally/companies/:id/meta.",
+  "role_access": "tallyPage('alerts').",
+  "frontend_ref": "frontend_botivate_os/src/features/tally/server/api/tallyApi.ts:260",
+  "source_ref": "routes/tally/index.ts:440-; controllers/tally/TallyReportController.ts:63",
+  "module": "exec_pc_misc"
+ },
+ {
+  "key": "tally_profit_loss",
+  "method": "GET",
+  "path": "/tally/companies/{id}/profit-loss",
+  "title": "Tally Profit and Loss statement (two-sided)",
+  "use_when": "'profit and loss', 'net profit', 'kitna profit hua', 'P&L'",
+  "params": [],
+  "response_hint": "{success,data: TwoSidedStatement (left/right sections with group and ledger amounts and totals)}",
+  "definitions": "TallyReportEngine profit and loss over the TallyLedgerMonthly summary for the company's full synced period (no fy filter). Companion endpoints: /trial-balance, /balance-sheet, /expenses (fy, month), /gst (fy, month), /stock (fy, month, item), /daybook.",
+  "role_access": "tallyPage('pl').",
+  "frontend_ref": "frontend_botivate_os/src/features/tally/server/api/tallyApi.ts:312",
+  "source_ref": "routes/tally/index.ts:571-; controllers/tally/TallyReportController.ts",
+  "module": "exec_pc_misc"
  }
 ]

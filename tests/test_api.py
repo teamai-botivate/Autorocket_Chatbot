@@ -171,3 +171,17 @@ def test_session_open_when_no_key_configured(monkeypatch):
     monkeypatch.setattr(m, "demo_session", fake)
     r = TestClient(app).get("/api/session")
     assert r.status_code == 200 and r.json() == {"token": "tok", "company": "Acme"}
+
+
+def test_agents_list_and_role_access():
+    from app.main import app
+
+    c = TestClient(app)
+    h = lambda role: {"Authorization": "Bearer " + token(role)}
+    admin = [a["key"] for a in c.get("/api/agents", headers=h("ADMIN")).json()["agents"]]
+    user = [a["key"] for a in c.get("/api/agents", headers=h("USER")).json()["agents"]]
+    assert len(admin) == 8 and "cfo" in admin and "accountant" in admin
+    assert "cfo" not in user and "accountant" not in user and "super" in user
+    r = c.post("/api/chat", json={"message": "hi", "agent": "cfo"}, headers=h("USER"))
+    assert r.status_code == 403
+    assert c.get("/").text.count("agentGrid") == 1  # home screen exists
