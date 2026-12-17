@@ -48,6 +48,7 @@ class _Sess:
     exp: float
     company: str
     access: str = ""  # AutoRocket access token: stays on the server, never sent to the browser
+    access_exp: float = 0.0  # when the AutoRocket access token itself stops working (it can expire before the chat token)
 
 
 _cached: _Sess | None = None
@@ -59,6 +60,14 @@ def _exp_of(tok: str) -> float:
         return float(jwt.decode(tok, options={"verify_signature": False}).get("exp"))
     except Exception:
         return time.time() + 20 * 60
+
+
+def _access_exp(tok: str) -> float:
+    """The AutoRocket access token usually lives shorter than the chat token; if its expiry is unreadable assume 10 minutes."""
+    try:
+        return float(jwt.decode(tok, options={"verify_signature": False}).get("exp"))
+    except Exception:
+        return time.time() + 10 * 60
 
 
 def _find_token(body: dict) -> str:
@@ -95,13 +104,13 @@ async def _sign_in() -> _Sess:
             company = str(d.get("name") or "")[:120]
         except Exception:
             pass
-    return _Sess(tok, _exp_of(tok), company, access)
+    return _Sess(tok, _exp_of(tok), company, access, _access_exp(access))
 
 
 async def demo_session() -> _Sess:
     global _cached
     async with _lock:
-        if _cached and _cached.exp - time.time() > 300:
+        if _cached and min(_cached.exp, _cached.access_exp or _cached.exp) - time.time() > 120:
             return _cached
         _cached = await _sign_in()
         return _cached
