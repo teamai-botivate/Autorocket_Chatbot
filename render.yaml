@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: autorocket-chatbot
+    runtime: docker
+    plan: starter
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: DATABASE_URL          # use a READ-ONLY database user
+        sync: false
+      - key: JWT_SECRET            # same secret as the AutoRocket backend
+        sync: false
+      - key: AUTOROCKET_API_URL
+        value: https://autobackend.autorocket.in/api
+      - key: DEMO_MOBILE
+        sync: false
+      - key: DEMO_PASSWORD
+        sync: false
+      - key: DEMO_ACCESS_KEY
+        sync: false
+      - key: CLAUDE_MODEL
+        value: claude-sonnet-5-5

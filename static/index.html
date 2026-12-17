@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AutoRocket AI</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <aside id="sidebar">
+    <div class="side-head">
+      <div class="logo">AutoRocket <span>AI</span></div>
+      <button id="newBtn" class="primary">+ New chat</button>
+    </div>
+    <input id="search" placeholder="Search chats…" autocomplete="off">
+    <div id="convList"></div>
+    <div id="who" class="who"></div>
+  </aside>
+  <main id="main">
+    <header id="topbar"><button id="menuBtn" aria-label="Menu">☰</button><span id="chatTitle">AutoRocket AI</span><span id="modelTag"></span></header>
+    <div id="messages"></div>
+    <div id="status"></div>
+    <form id="composer">
+      <div class="row">
+        <textarea id="input" rows="1" maxlength="4000" placeholder="Ask anything about your business data…"></textarea>
+        <button id="sendBtn" class="primary" type="submit">Send</button>
+        <button id="stopBtn" type="button" hidden>Stop</button>
+      </div>
+    </form>
+  </main>
+</div>
+<div id="gate" hidden>
+  <div class="card">
+    <h2>Access key</h2>
+    <p>Enter the access key for this chat.</p>
+    <input id="keyIn" type="password" placeholder="Access key" autocomplete="off">
+    <button id="keyBtn" class="primary">Open chat</button>
+    <div id="keyErr" class="lerr"></div>
+  </div>
+</div>
+<script src="vendor/chart.umd.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

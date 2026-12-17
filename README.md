@@ -1,0 +1,45 @@
+# AutoRocket AI Chatbot (built from scratch)
+
+Ask anything about your company's data; answers come from the live AutoRocket database. **Strictly read-only.**
+
+```
+Browser UI ──SSE──▶ FastAPI ──▶ Claude (tools: search_schema, describe_tables, run_sql)
+                                   │
+                                   └─▶ SQL guard ──▶ Postgres (READ ONLY transaction, statement timeout)
+```
+
+## How safety works (all enforced in code, not by the prompt)
+- The model writes a SELECT; `app/guard.py` parses it (sqlglot, Postgres), allows **one SELECT/WITH only**, blocks dangerous
+  functions, schema-qualified names and unknown tables, then **replaces every table by a sub-select** that projects only allowed
+  columns, filters `"tenantId"` = the signed-in company (taken from the verified token) and hides soft-deleted rows. A row cap is added.
+- Tables without `tenantId` are reachable only through a parent that has one (auto-joined).
+- `app/policy.py`: credential/platform/billing tables and secret columns are never readable; payroll/finance/accounting only for admin roles.
+- DB connection is `READ ONLY`, with a statement timeout, and rolled back after each query. Use a read-only DB user too.
+- The server never writes to any database. Chats are stored in the browser (localStorage).
+- Auth: same short-lived JWT as AutoRocket's `/auth/boardroom-token` (HS256, shared `JWT_SECRET`). Demo mode signs in once, server-side, as one fixed user.
+
+## Run on Render
+1. New Web Service from this repo (Docker, root directory = repo root). Health check `/health`.
+2. Environment variables: see `.env.example` (`ANTHROPIC_API_KEY`, `DATABASE_URL`, `JWT_SECRET`, `DEMO_MOBILE`, `DEMO_PASSWORD`, `DEMO_ACCESS_KEY`).
+3. Open the URL, enter the access key.
+
+## Local (optional)
+```
+pip install -r requirements-dev.txt
+cp .env.example .env   # fill it, then export the variables
+uvicorn app.main:app --port 8000
+pytest -q              # offline guard/catalog tests
+```
+
+## Evaluation
+`eval/questions.jsonl` has questions with a **gold SQL** each. `python -m eval.run_eval` runs them against the real chatbot
+(same guard, same tenant) and writes `eval/results/<time>.json` + prints accuracy, hallucination checks, p50/p95 latency and cost.
+See `eval/README.md`. Grow the set to 300–500 questions before relying on the numbers.
+
+## Connecting to AutoRocket later
+Deploy as is (or on Hostinger), add an "AI Chat" card in the AutoRocket frontend that opens this site with the user's boardroom token, set the same `JWT_SECRET`, switch `DATABASE_URL` to a read-only role. No code change needed for the connection.
+
+## Known limits / to confirm with the business
+- Table/column deny-lists in `app/policy.py` and the role rules are a proposal; get them signed off.
+- Business definitions (e.g. "pending") come from `data/autorocket_schema.json` descriptions; fix wording there to improve accuracy.
+- Regenerate that JSON when the Prisma schema changes.

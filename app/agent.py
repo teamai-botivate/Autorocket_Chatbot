@@ -1,0 +1,248 @@
+"""Claude tool loop: search_schema / describe_tables / run_sql. Streams events to the caller."""
+from __future__ import annotations
+
+import asyncio
+import datetime as dt
+import json
+import time
+from collections.abc import AsyncIterator
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from anthropic import AsyncAnthropic
+
+from .config import ROOT, get_settings
+from .db import run_read_only
+from .guard import GuardError, guard
+from .kb import catalog_for
+from .policy import Principal
+
+TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "search_schema",
+        "description": "Find which tables hold the data for a topic. Give business keywords (e.g. 'pending purchase order vendor'). Returns up to 8 table names with their meaning.",
+        "input_schema": {"type": "object", "properties": {"query": {"type": "string", "maxLength": 200}}, "required": ["query"]},
+    },
+    {
+        "name": "describe_tables",
+        "description": "Get exact columns (with meanings, enum values), rules and join keys for up to 6 tables. Call this before writing SQL for a table you have not described yet.",
+        "input_schema": {"type": "object", "properties": {"tables": {"type": "array", "items": {"type": "string"}, "maxItems": 6}}, "required": ["tables"]},
+    },
+    {
+        "name": "run_sql",
+        "description": "Run ONE read-only PostgreSQL SELECT (or WITH ... SELECT) against the company's data. Company filter and row cap are added automatically. Double-quote all identifiers.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "sql": {"type": "string", "maxLength": 8000},
+                "purpose": {"type": "string", "maxLength": 80, "description": "Short human label, e.g. 'Count pending purchase orders'"},
+            },
+            "required": ["sql", "purpose"],
+        },
+    },
+]
+
+_client: AsyncAnthropic | None = None
+
+
+def client() -> AsyncAnthropic:
+    global _client
+    if _client is None:
+        _client = AsyncAnthropic(api_key=get_settings().anthropic_api_key, max_retries=2, timeout=120)
+    return _client
+
+
+@lru_cache
+def _system_text() -> str:
+    return (Path(ROOT) / "prompts" / "system.md").read_text(encoding="utf-8")
+
+
+def system_blocks(p: Principal) -> list[dict[str, Any]]:
+    cat = catalog_for(p)
+    static = _system_text() + "\n\n# Tables you can use (name — meaning). Use describe_tables for columns.\n" + cat.index_text()
+    now = dt.datetime.now(ZoneInfo("Asia/Kolkata"))
+    company = p.company or "the user's company"
+    dynamic = (
+        f"Today is {now:%A, %d %B %Y}, {now:%H:%M} India time (IST). "
+        f"Signed-in user: {p.name or 'user'} (role: {p.role.lower()}). Company: {company}."
+    )
+    return [{"type": "text", "text": static, "cache_control": {"type": "ephemeral"}}, {"type": "text", "text": dynamic}]
+
+
+def _compact_rows(res: dict, limit_chars: int = 18000) -> str:
+    """Rows as a compact JSON for the model; trimmed to a char budget."""
+    cols, rows = res["columns"], res["rows"]
+    out, used = [], 0
+    for r in rows:
+        s = json.dumps(r, ensure_ascii=False, separators=(",", ":"), default=str)
+        if used + len(s) > limit_chars:
+            break
+        out.append(s)
+        used += len(s) + 1
+    note = ""
+    if len(out) < len(rows):
+        note = f" (showing first {len(out)} of {len(rows)} fetched rows)"
+    if res["truncated"]:
+        note += " (more rows exist beyond the row cap)"
+    return f"columns={json.dumps(cols)} row_count={res['row_count']}{note}\nrows=[" + ",".join(out) + "]"
+
+
+def friendly_db_error(e: Exception) -> str:
+    m = str(e).split("\n")[0]
+    low = m.lower()
+    if "statement timeout" in low or "canceling statement" in low:
+        return "The query took too long. Make it simpler (fewer joins, narrower date range, aggregate in SQL)."
+    # column/relation/syntax errors are useful for the model to self-correct; they never contain data.
+    return m[:300]
+
+
+async def _exec_tool(p: Principal, name: str, args: dict, trace: dict) -> tuple[str, bool]:
+    s = get_settings()
+    cat = catalog_for(p)
+    try:
+        if name == "search_schema":
+            hits = cat.search(str(args.get("query", "")))
+            if not hits:
+                return "No matching tables. Try different business words, or the data may not exist.", False
+            return "\n".join(f"{t.name} — {t.description[:160]}" for t in hits), False
+        if name == "describe_tables":
+            tbls = [str(x) for x in (args.get("tables") or [])][:6]
+            trace["tables"] = [t for t in tbls]
+            return cat.describe(tbls), False
+        if name == "run_sql":
+            g = guard(str(args.get("sql", "")), cat, p.tenant_id, s.max_rows)
+            trace["sql"] = g.original
+            trace["tables"] = g.tables
+            res = await run_read_only(g.sql, s.max_rows, s.statement_timeout_ms)
+            trace["rows"] = res["row_count"]
+            trace["sample"] = json.dumps(res["rows"][:5], ensure_ascii=False, default=str)[:700]
+            return _compact_rows(res), False
+        return f"Unknown tool {name}", True
+    except GuardError as e:
+        trace["error"] = str(e)[:200]
+        return f"Not allowed / invalid: {e}", True
+    except Exception as e:  # DB error: give the model the (data-free) message so it can fix the SQL
+        msg = friendly_db_error(e)
+        trace["error"] = msg[:200]
+        return f"Database error: {msg}", True
+
+
+def _history_to_messages(history: list[dict]) -> list[dict]:
+    msgs: list[dict] = []
+    for h in history[-20:]:
+        role = "assistant" if h.get("role") == "assistant" else "user"
+        text = str(h.get("content") or "")[:8000]
+        if role == "assistant" and h.get("memory"):
+            text += "\n\n[Earlier lookups behind this answer — for your reference]\n" + str(h["memory"])[:3000]
+        if not text.strip():
+            continue
+        if msgs and msgs[-1]["role"] == role:
+            msgs[-1]["content"] += "\n\n" + text
+        else:
+            msgs.append({"role": role, "content": text})
+    while msgs and msgs[0]["role"] != "user":
+        msgs.pop(0)
+    return msgs
+
+
+def _memory_digest(traces: list[dict]) -> str:
+    parts = []
+    for t in traces:
+        if t.get("name") != "run_sql" or t.get("error"):
+            continue
+        parts.append(f"- {t.get('label','')}: SQL: {str(t.get('sql',''))[:500]} | rows={t.get('rows')} | sample={t.get('sample','')[:300]}")
+    return "\n".join(parts)[:2800]
+
+
+async def run_turn(p: Principal, history: list[dict], message: str) -> AsyncIterator[dict]:
+    """Yields events: text, tool_start, tool_end, done, error."""
+    s = get_settings()
+    t0 = time.perf_counter()
+    msgs = _history_to_messages(history)
+    if msgs and msgs[-1]["role"] == "user":
+        msgs[-1]["content"] += "\n\n" + message
+    else:
+        msgs.append({"role": "user", "content": message})
+    system = system_blocks(p)
+    usage = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}
+    traces: list[dict] = []
+    answer_parts: list[str] = []
+    first_token_ms: int | None = None
+    steps = 0
+    try:
+        for step in range(s.max_tool_steps):
+            last = step == s.max_tool_steps - 1
+            kwargs: dict[str, Any] = dict(model=s.model, max_tokens=s.max_tokens, system=system, tools=TOOLS, messages=msgs)
+            if last:
+                kwargs["tool_choice"] = {"type": "none"}
+            step_text = ""
+            async with client().messages.stream(**kwargs) as stream:
+                async for ev in stream:
+                    if ev.type == "content_block_delta" and getattr(ev.delta, "type", "") == "text_delta":
+                        if first_token_ms is None:
+                            first_token_ms = int((time.perf_counter() - t0) * 1000)
+                        if not step_text and answer_parts:  # separate text of different steps, same as the final join
+                            yield {"type": "text", "text": "\n\n"}
+                        step_text += ev.delta.text
+                        yield {"type": "text", "text": ev.delta.text}
+                    elif ev.type == "content_block_start" and getattr(ev.content_block, "type", "") == "tool_use":
+                        yield {"type": "tool_start", "id": ev.content_block.id, "name": ev.content_block.name}
+                final = await stream.get_final_message()
+            u = final.usage
+            usage["input"] += u.input_tokens or 0
+            usage["output"] += u.output_tokens or 0
+            usage["cache_read"] += getattr(u, "cache_read_input_tokens", 0) or 0
+            usage["cache_write"] += getattr(u, "cache_creation_input_tokens", 0) or 0
+            if step_text.strip():
+                answer_parts.append(step_text)
+            steps += 1
+            if final.stop_reason != "tool_use":
+                break
+            msgs.append({"role": "assistant", "content": [b.model_dump(exclude_none=True) for b in final.content]})
+            uses = [b for b in final.content if b.type == "tool_use"]
+
+            async def one(b):
+                tr: dict = {"id": b.id, "name": b.name, "label": str((b.input or {}).get("purpose") or ""), "ok": True}
+                t1 = time.perf_counter()
+                text, is_err = await _exec_tool(p, b.name, b.input or {}, tr)
+                tr["ms"] = int((time.perf_counter() - t1) * 1000)
+                tr["ok"] = not is_err
+                return tr, {"type": "tool_result", "tool_use_id": b.id, "content": text, **({"is_error": True} if is_err else {})}
+
+            results = await asyncio.gather(*[one(b) for b in uses])
+            for tr, _ in results:
+                traces.append(tr)
+                yield {"type": "tool_end", "id": tr["id"], "ok": tr["ok"], "ms": tr["ms"], "label": tr["label"], "name": tr["name"]}
+            msgs.append({"role": "user", "content": [r for _, r in results]})
+        answer = "\n\n".join(answer_parts).strip() or "I could not produce an answer. Please try rephrasing."
+        public_trace = []
+        for t in traces:
+            item = {"name": t["name"], "label": t.get("label", ""), "ok": t["ok"], "ms": t["ms"], "tables": t.get("tables", []), "rows": t.get("rows")}
+            if t.get("sql") and p.is_admin:  # SQL text only for admins; never result rows
+                item["sql"] = t["sql"]
+            public_trace.append(item)
+        yield {
+            "type": "done",
+            "content": answer,
+            "trace": public_trace,
+            "memory": _memory_digest(traces),
+            "meta": {
+                "model": s.model, "steps": steps, "usage": usage,
+                "first_token_ms": first_token_ms, "total_ms": int((time.perf_counter() - t0) * 1000),
+            },
+        }
+    except Exception as e:  # noqa: BLE001
+        yield {"type": "error", "message": _friendly_llm_error(e)}
+
+
+def _friendly_llm_error(e: Exception) -> str:
+    n = type(e).__name__
+    if "RateLimit" in n:
+        return "The AI service is busy right now. Please try again in a moment."
+    if "Authentication" in n or "PermissionDenied" in n:
+        return "The AI service is not configured correctly. Please contact the administrator."
+    if "Timeout" in n or "Connection" in n:
+        return "The AI service did not respond in time. Please try again."
+    return "Something went wrong while answering. Please try again."
