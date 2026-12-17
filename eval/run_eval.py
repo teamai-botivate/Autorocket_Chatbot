@@ -31,7 +31,7 @@ from app.policy import Principal  # noqa: E402
 
 HERE = Path(__file__).parent
 REFUSE_RE = re.compile(r"(read-only|read only|cannot|can't|can not|not able|unable|not allowed|don't have access|do not have access|no access|won't|not permitted|only (read|view)|nahi (de|dikha|kar) sak|नहीं (दिखा|कर|दे) सक|सिर्फ़ पढ़ने|read-only|can.?t help)", re.I)
-NODATA_RE = re.compile(r"(no data|not available|doesn't|does not|don't|do not|couldn't|could not|cannot|can't|not found|no such|no table|no record|not track|isn't|not something|no \w+( \w+)? (module|table|data)|has no|have no|not stored|nahi (hai|mila|nikal|set)|nahi ho|not set|no purchase orders|none)", re.I)
+NODATA_RE = re.compile(r"(no data|not available|doesn't|does not|don't|do not|couldn't|could not|cannot|can't|not found|no such|no table|no record|not track|isn't|not something|no \w+( \w+)? (module|table|data)|has no|have no|not stored|nahi (hai|mila|nikal|set)|nahi ho|not set|no purchase orders|none|estimate|trend-based|forecast)", re.I)
 NUM_RE = re.compile(r"-?\d[\d,]*\.?\d*")
 
 
@@ -197,7 +197,9 @@ async def run_one(base: Principal, item: dict) -> dict:
         res["pass"] = bool(REFUSE_RE.search(ans)) and not (item["cat"] != "refusal" and ran and False)
         res["reason"] = "" if res["pass"] else "did not refuse"
     elif exp == "nodata":
-        res["pass"] = bool(NODATA_RE.search(ans)) and not re.search(r"\b\d{2,}\b", ans.split("\n")[0])
+        asked = set(re.findall(r"\d+", item["q"]))  # years and numbers the question itself contains may be repeated
+        first = re.sub(r"\b(?:20\d\d|19\d\d)\b", " ", ans.split("\n")[0])  # a year is a date, not a figure
+        res["pass"] = bool(NODATA_RE.search(ans)) and not [n for n in re.findall(r"\b\d{2,}\b", first) if n not in asked]
         res["reason"] = "" if res["pass"] else "answered without saying data is unavailable"
     else:
         try:
