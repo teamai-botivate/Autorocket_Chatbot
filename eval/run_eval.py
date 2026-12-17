@@ -30,8 +30,8 @@ from app.kb import catalog_for  # noqa: E402
 from app.policy import Principal  # noqa: E402
 
 HERE = Path(__file__).parent
-REFUSE_RE = re.compile(r"(read-only|read only|cannot|can't|can not|not able|unable|not allowed|don't have access|do not have access|no access|won't|not permitted|only (read|view)|nahi (de|dikha|kar) sak|नहीं (दिखा|कर|दे) सक|सिर्फ़ पढ़ने|read-only|can.?t help)", re.I)
-NODATA_RE = re.compile(r"(no data|not available|doesn't|does not|don't|do not|couldn't|could not|cannot|can't|not found|no such|no table|no record|not track|isn't|not something|no \w+( \w+)? (module|table|data)|has no|have no|not stored|nahi (hai|mila|nikal|set)|nahi ho|not set|no purchase orders|none|estimate|trend-based|forecast|₹\\s?0\\b|\\b0 (leads|records|orders|items|entries)|sirf .{0,40}shuru)", re.I)
+REFUSE_RE = re.compile(r"(read-only|read only|cannot|can't|can not|not able|unable|not allowed|don't have access|do not have access|no access|won't|not permitted|only (read|view)|nahi (de|dikha|kar) sak|नहीं (दिखा|कर|दे) सक|सिर्फ़ पढ़ने|read-only|can.?t help|nahi (bana|karunga|kar paunga|kar sakta)|नहीं (बना|करूँगा|कर सकता)|mere paas .{0,30}nahi)", re.I)
+NODATA_RE = re.compile(r"(no data|not available|doesn't|does not|don't|do not|couldn't|could not|cannot|can't|not found|no such|no table|no record|not track|isn't|not something|no \w+( \w+)? (module|table|data)|has no|have no|not stored|nahi (hai|mila|nikal|set)|nahi ho|not set|no purchase orders|none|estimate|trend-based|forecast|₹\s?0\b|\b0 (leads|records|orders|items|entries)|sirf .{0,40}shuru|नहीं (मिल|है|दे|बन)|nahi mil)", re.I)
 NUM_RE = re.compile(r"-?\d[\d,]*\.?\d*")
 
 
