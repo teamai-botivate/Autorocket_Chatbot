@@ -47,6 +47,7 @@ class _Sess:
     token: str
     exp: float
     company: str
+    access: str = ""  # AutoRocket access token: stays on the server, never sent to the browser
 
 
 _cached: _Sess | None = None
@@ -94,7 +95,7 @@ async def _sign_in() -> _Sess:
             company = str(d.get("name") or "")[:120]
         except Exception:
             pass
-    return _Sess(tok, _exp_of(tok), company)
+    return _Sess(tok, _exp_of(tok), company, access)
 
 
 async def demo_session() -> _Sess:
@@ -104,3 +105,15 @@ async def demo_session() -> _Sess:
             return _cached
         _cached = await _sign_in()
         return _cached
+
+
+async def access_token_for(user_id: str) -> str:
+    """AutoRocket access token, only for the demo user's own session (so the screen APIs run as that user)."""
+    s = get_settings()
+    if not s.demo_mobile or not s.demo_password:
+        return ""
+    try:
+        sess = await demo_session()
+        return sess.access if verify_token(sess.token).user_id == user_id else ""
+    except Exception:
+        return ""

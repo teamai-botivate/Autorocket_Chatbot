@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .agent import run_turn
-from .auth import AuthError, demo_session, same_key, verify_token
+from .auth import AuthError, access_token_for, demo_session, same_key, verify_token
 from .config import ROOT, get_settings
 from .db import close_pool
 from .kb import catalog_for
@@ -128,8 +128,10 @@ async def chat(req: ChatReq, request: Request, authorization: str | None = Heade
     company = "".join(ch for ch in req.company if ch.isprintable() and ch not in "\r\n").strip()[:80]
     p = Principal(p.user_id, p.tenant_id, p.role, p.name, company)  # display-only label
 
+    access = await access_token_for(p.user_id)
+
     async def gen():
-        agen = run_turn(p, [m.model_dump() for m in req.history], req.message)
+        agen = run_turn(p, [m.model_dump() for m in req.history], req.message, access)
         try:
             async for ev in agen:
                 if await request.is_disconnected():

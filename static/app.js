@@ -123,8 +123,9 @@ function whyPanel(m, question) {
   if (used.length) {
     const l = el("div", "wrow"); l.append(el("b", null, "4. Lookups")); const ul = el("ul");
     used.forEach((t) => {
-      const name = t.name === "run_sql" ? (t.label || "Data query") : t.name === "describe_tables" ? "Reading table definitions" : "Finding the right tables";
+      const name = t.name === "app_api" ? "AutoRocket screen: " + (t.label || t.source) : t.name === "describe_app_api" ? "Reading screen rules" : t.name === "run_sql" ? (t.label || "Data query") : t.name === "describe_tables" ? "Reading table definitions" : "Finding the right tables";
       const li = el("li", null, (t.ok ? "✓ " : "✗ ") + name + (t.rows != null ? " · " + t.rows + " row(s)" : "") + (t.ms != null ? " · " + (t.ms / 1000).toFixed(1) + " s" : ""));
+      if (t.source) li.append(el("div", "meta-line", "Same data as the AutoRocket screen API " + t.source + " (read-only)"));
       if (t.sql) { const d = el("details", "sqld"), pre = el("pre"); pre.textContent = t.sql; d.append(el("summary", null, "Show SQL"), pre); li.append(d); }
       ul.append(li);
     });
@@ -185,7 +186,7 @@ function newChat() { if (busy) return; current = null; $("chatTitle").textConten
 
 /* ---------- streaming ---------- */
 function setBusy(b) { busy = b; $("sendBtn").hidden = b; $("stopBtn").hidden = !b; $("input").disabled = b; }
-function friendlyTool(t) { return t.name === "run_sql" ? (t.label || "Querying your data") : t.name === "describe_tables" ? "Reading table definitions" : "Finding the right tables"; }
+function friendlyTool(t) { return t.name === "app_api" ? (t.label || "Reading the AutoRocket screen") : t.name === "describe_app_api" ? "Reading screen rules" : t.name === "run_sql" ? (t.label || "Querying your data") : t.name === "describe_tables" ? "Reading table definitions" : "Finding the right tables"; }
 async function send() {
   const text = $("input").value.trim(); if (busy || !text) return;
   $("status").textContent = "";

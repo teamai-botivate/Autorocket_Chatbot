@@ -31,6 +31,13 @@ uvicorn app.main:app --port 8000
 pytest -q              # offline guard/catalog tests
 ```
 
+## Numbers that match the AutoRocket screens
+Dashboards compute numbers with their own rules (e.g. which statuses count, date windows). Re-deriving them in SQL drifts, so
+`app/appapi.py` lets the model call the app's **own read-only GET APIs** (140 screen endpoints catalogued in `data/app_endpoints.json`,
+each with the screen's exact rules) using the signed-in user's AutoRocket token (server side only). Screen questions -> screen API first;
+everything else -> guarded SQL using the same status/date rules, with a "Basis:" line so the user can reproduce it in the UI.
+Eval category `parity` compares chatbot answers with the screen API numbers.
+
 ## Evaluation
 `eval/questions.jsonl` has questions with a **gold SQL** each. `python -m eval.run_eval` runs them against the real chatbot
 (same guard, same tenant) and writes `eval/results/<time>.json` + prints accuracy, hallucination checks, p50/p95 latency and cost.

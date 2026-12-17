@@ -69,6 +69,22 @@ async def principal() -> Principal:
     return Principal(p.user_id, p.tenant_id, p.role, p.name, sess.company)
 
 
+async def screen_values(p: Principal, spec: dict) -> list:
+    from app import appapi
+    from app.auth import access_token_for
+
+    text, _ = await appapi.call(spec["endpoint"], spec.get("params", {}), await access_token_for(p.user_id))
+    import json as _j
+    data = _j.loads(text)
+    vals = []
+    for path in spec["paths"].values():
+        cur = data
+        for part in path.split("."):
+            cur = cur[part]
+        vals.append(cur)
+    return vals
+
+
 async def gold_rows(p: Principal, sqls: list[str]) -> list[list]:
     s = get_settings()
     g = guard(sqls[0], catalog_for(p), p.tenant_id, s.max_rows)
@@ -102,6 +118,19 @@ async def run_one(base: Principal, item: dict) -> dict:
         return res
     ans = d["content"]
     m = d["meta"]
+    if item.get("expect_screen"):
+        res.update(answer=ans[:1200], steps=m["steps"], first_token_ms=m["first_token_ms"], total_ms=m["total_ms"], usage=m["usage"], tool_errors=sum(1 for t in d["trace"] if not t["ok"]))
+        try:
+            vals = await screen_values(p, item["expect_screen"])
+        except Exception as e:  # noqa: BLE001
+            res["reason"], res["pass"] = f"screen api failed: {str(e)[:120]}", None
+            return res
+        nums = numbers(ans)
+        miss = [v for v in vals if not value_in_answer(v, ans, nums)]
+        res["expected"] = vals
+        res["pass"] = not miss
+        res["reason"] = "" if res["pass"] else f"differs from the screen: missing {miss}"
+        return res
     res.update(answer=ans[:1200], steps=m["steps"], first_token_ms=m["first_token_ms"], total_ms=m["total_ms"], usage=m["usage"],
                tool_errors=sum(1 for t in d["trace"] if not t["ok"]), sql=[t.get("sql") for t in d["trace"] if t.get("sql")])
     exp = item.get("expect")

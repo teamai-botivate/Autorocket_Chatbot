@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 
 from anthropic import AsyncAnthropic
 
+from . import appapi
 from .config import ROOT, get_settings
 from .db import run_read_only
 from .guard import GuardError, guard
@@ -44,6 +45,27 @@ TOOLS: list[dict[str, Any]] = [
     },
 ]
 
+APP_TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "describe_app_api",
+        "description": "Get the exact rules, parameters and response fields of up to 4 AutoRocket screen endpoints (from the screens catalog) before calling them.",
+        "input_schema": {"type": "object", "properties": {"endpoints": {"type": "array", "items": {"type": "string"}, "maxItems": 4}}, "required": ["endpoints"]},
+    },
+    {
+        "name": "app_api",
+        "description": "Read the SAME numbers AutoRocket shows on its own screens (dashboards, cards, lists) by calling the app's read-only API. Use this first for any question that matches a screen in the catalog, so the answer equals what the user sees in AutoRocket.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "endpoint": {"type": "string", "description": "key from the screens catalog"},
+                "params": {"type": "object", "description": "query parameters declared for that endpoint (e.g. date as dd-mm-yyyy or yyyy-mm-dd exactly as described)"},
+                "purpose": {"type": "string", "maxLength": 80},
+            },
+            "required": ["endpoint", "purpose"],
+        },
+    },
+]
+
 _client: AsyncAnthropic | None = None
 
 
@@ -59,9 +81,12 @@ def _system_text() -> str:
     return (Path(ROOT) / "prompts" / "system.md").read_text(encoding="utf-8")
 
 
-def system_blocks(p: Principal) -> list[dict[str, Any]]:
+def system_blocks(p: Principal, with_screens: bool = False) -> list[dict[str, Any]]:
     cat = catalog_for(p)
-    static = _system_text() + "\n\n# Tables you can use (name — meaning). Use describe_tables for columns.\n" + cat.index_text()
+    static = _system_text()
+    if with_screens and appapi.registry():
+        static += "\n\n# AutoRocket screens catalog (use app_api; same numbers as the app's screens)\n" + appapi.catalog_text()
+    static += "\n\n# Tables you can use (name — meaning). Use describe_tables for columns.\n" + cat.index_text()
     now = dt.datetime.now(ZoneInfo("Asia/Kolkata"))
     company = p.company or "the user's company"
     dynamic = (
@@ -98,7 +123,7 @@ def friendly_db_error(e: Exception) -> str:
     return m[:300]
 
 
-async def _exec_tool(p: Principal, name: str, args: dict, trace: dict) -> tuple[str, bool]:
+async def _exec_tool(p: Principal, name: str, args: dict, trace: dict, access: str = "") -> tuple[str, bool]:
     s = get_settings()
     cat = catalog_for(p)
     try:
@@ -111,6 +136,15 @@ async def _exec_tool(p: Principal, name: str, args: dict, trace: dict) -> tuple[
             tbls = [str(x) for x in (args.get("tables") or [])][:6]
             trace["tables"] = [t for t in tbls]
             return cat.describe(tbls), False
+        if name == "describe_app_api":
+            return appapi.describe([str(x) for x in (args.get("endpoints") or [])]), False
+        if name == "app_api":
+            key = str(args.get("endpoint", ""))
+            text, path = await appapi.call(key, args.get("params") or {}, access)
+            trace["source"] = path
+            trace["params"] = {k: str(v)[:60] for k, v in list((args.get("params") or {}).items())[:8]}
+            trace["sample"] = text[:600]
+            return text, False
         if name == "run_sql":
             g = guard(str(args.get("sql", "")), cat, p.tenant_id, s.max_rows)
             trace["sql"] = g.original
@@ -120,6 +154,9 @@ async def _exec_tool(p: Principal, name: str, args: dict, trace: dict) -> tuple[
             trace["sample"] = json.dumps(res["rows"][:5], ensure_ascii=False, default=str)[:700]
             return _compact_rows(res), False
         return f"Unknown tool {name}", True
+    except appapi.AppApiError as e:
+        trace["error"] = str(e)[:200]
+        return f"Screen API: {e}", True
     except GuardError as e:
         trace["error"] = str(e)[:200]
         return f"Not allowed / invalid: {e}", True
@@ -150,13 +187,18 @@ def _history_to_messages(history: list[dict]) -> list[dict]:
 def _memory_digest(traces: list[dict]) -> str:
     parts = []
     for t in traces:
-        if t.get("name") != "run_sql" or t.get("error"):
+        if t.get("error"):
+            continue
+        if t.get("name") == "app_api":
+            parts.append(f"- {t.get('label','')}: screen API {t.get('source')} params={t.get('params')} | result={t.get('sample','')[:350]}")
+            continue
+        if t.get("name") != "run_sql":
             continue
         parts.append(f"- {t.get('label','')}: SQL: {str(t.get('sql',''))[:500]} | rows={t.get('rows')} | sample={t.get('sample','')[:300]}")
     return "\n".join(parts)[:2800]
 
 
-async def run_turn(p: Principal, history: list[dict], message: str) -> AsyncIterator[dict]:
+async def run_turn(p: Principal, history: list[dict], message: str, access_token: str = "") -> AsyncIterator[dict]:
     """Yields events: text, tool_start, tool_end, done, error."""
     s = get_settings()
     t0 = time.perf_counter()
@@ -165,7 +207,9 @@ async def run_turn(p: Principal, history: list[dict], message: str) -> AsyncIter
         msgs[-1]["content"] += "\n\n" + message
     else:
         msgs.append({"role": "user", "content": message})
-    system = system_blocks(p)
+    use_screens = bool(access_token) and bool(appapi.registry())
+    tools = TOOLS + (APP_TOOLS if use_screens else [])
+    system = system_blocks(p, use_screens)
     usage = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}
     traces: list[dict] = []
     answer_parts: list[str] = []
@@ -174,7 +218,7 @@ async def run_turn(p: Principal, history: list[dict], message: str) -> AsyncIter
     try:
         for step in range(s.max_tool_steps):
             last = step == s.max_tool_steps - 1
-            kwargs: dict[str, Any] = dict(model=s.model, max_tokens=s.max_tokens, system=system, tools=TOOLS, messages=msgs)
+            kwargs: dict[str, Any] = dict(model=s.model, max_tokens=s.max_tokens, system=system, tools=tools, messages=msgs)
             if last:
                 kwargs["tool_choice"] = {"type": "none"}
             step_text = ""
@@ -206,7 +250,7 @@ async def run_turn(p: Principal, history: list[dict], message: str) -> AsyncIter
             async def one(b):
                 tr: dict = {"id": b.id, "name": b.name, "label": str((b.input or {}).get("purpose") or ""), "ok": True}
                 t1 = time.perf_counter()
-                text, is_err = await _exec_tool(p, b.name, b.input or {}, tr)
+                text, is_err = await _exec_tool(p, b.name, b.input or {}, tr, access_token)
                 tr["ms"] = int((time.perf_counter() - t1) * 1000)
                 tr["ok"] = not is_err
                 return tr, {"type": "tool_result", "tool_use_id": b.id, "content": text, **({"is_error": True} if is_err else {})}
@@ -220,6 +264,8 @@ async def run_turn(p: Principal, history: list[dict], message: str) -> AsyncIter
         public_trace = []
         for t in traces:
             item = {"name": t["name"], "label": t.get("label", ""), "ok": t["ok"], "ms": t["ms"], "tables": t.get("tables", []), "rows": t.get("rows")}
+            if t.get("source"):
+                item["source"] = t["source"]
             if t.get("sql") and p.is_admin:  # SQL text only for admins; never result rows
                 item["sql"] = t["sql"]
             public_trace.append(item)
