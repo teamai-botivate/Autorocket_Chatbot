@@ -24,7 +24,8 @@
   "tally_outstanding",
   "tally_overview",
   "tally_profit_loss",
-  "tally_sales_purchase_register"
+  "tally_sales_purchase_register",
+  "tally_gst"
  ],
  "company_id_resolution": {
   "how": "Call GET /tally/companies first (catalog key tally_companies). Response data[] = {id, name, isSelected, lastSyncAt, booksFrom, gstin, connectionName, ...}, ordered isSelected desc then name asc and already limited to the companies the user may access. The UI keeps ONE active company: ?company=<id> if that id is among isSelected=true companies, otherwise the first isSelected company. Use that id as {companyId} in every /tally/companies/{companyId}/... path. Ask the user which company if several are selected and the question names none.",

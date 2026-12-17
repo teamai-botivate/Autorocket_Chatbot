@@ -4374,5 +4374,34 @@
   "frontend_ref": "frontend_botivate_os/src/features/tally/server/api/tallyApi.ts:312",
   "source_ref": "routes/tally/index.ts:571-; controllers/tally/TallyReportController.ts",
   "module": "exec_pc_misc"
+ },
+ {
+  "key": "tally_gst",
+  "method": "GET",
+  "path": "/tally/companies/{id}/gst",
+  "title": "Tally GST: output GST, input credit, net GST payable, monthly trend",
+  "use_when": "'gst payable', 'net gst', 'output gst', 'input credit', 'gst kitna dena hai'",
+  "params": [
+   {
+    "name": "fy",
+    "in": "query",
+    "required": false,
+    "type": "string",
+    "desc": "'YYYY-YY' or omit"
+   },
+   {
+    "name": "month",
+    "in": "query",
+    "required": false,
+    "type": "string",
+    "desc": "'YYYY-MM' or omit"
+   }
+  ],
+  "response_hint": "{success,data:{kpis:[Output GST, Input credit, Net GST payable,...],...}}",
+  "definitions": "TallyReportEngine GST report over live vouchers of the company; net payable = output GST minus input credit.",
+  "role_access": "tallyPage('overview') guard = user must hold the Tally 'overview' section permission; company must be in their allowed companyIds; access profile can hide voucher kinds, ledger groups, cost and payables; client-wise scope can limit to certain customers.",
+  "frontend_ref": "frontend_botivate_os/src/features/tally/server/api/tallyApi.ts:258",
+  "source_ref": "routes/tally/index.ts:440; controllers/tally/TallyReportController.ts:49-62; services/tally/TallyReportService.ts:58",
+  "module": "exec_pc_misc"
  }
 ]

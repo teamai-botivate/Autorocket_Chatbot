@@ -69,14 +69,33 @@ async def principal() -> Principal:
     return Principal(p.user_id, p.tenant_id, p.role, p.name, sess.company)
 
 
+def _walk(data, path: str):
+    """Follow a dotted path; numbers index lists; [label=X] picks the list item whose label is X."""
+    cur = data
+    for part in re.findall(r"[^.\[\]]+|\[[^\]]+\]", path):
+        if part.startswith("["):
+            k, _, v = part[1:-1].partition("=")
+            cur = next(i for i in cur if str(i.get(k)) == v)
+        elif isinstance(cur, list):
+            cur = cur[int(part)]
+        else:
+            cur = cur[part]
+    return cur
+
+
 async def screen_values(p: Principal, spec: dict) -> list:
     from app import appapi
     from app.auth import demo_session  # the screen numbers are read as the demo user (same user the chatbot runs as)
 
-    text, _ = await appapi.call(spec["endpoint"], spec.get("params", {}), (await demo_session()).access, None, spec.get("path_params", {}))
-    import json as _j
+    access = (await demo_session()).access
+    pp = dict(spec.get("path_params", {}))
+    if pp.get("id") == "$first_selected_company":  # Tally company the chatbot uses: the selected one, else the first
+        ctext, _ = await appapi.call("tally_companies", {}, access, None, {})
+        rows = json.loads(ctext).get("data") or []
+        pp["id"] = str((next((c for c in rows if c.get("isSelected")), None) or rows[0])["id"])
+    text, _ = await appapi.call(spec["endpoint"], spec.get("params", {}), access, None, pp)
     try:
-        data = _j.loads(text)
+        data = json.loads(text)
     except ValueError:  # response was cut at the size cap: read the numbers straight from the text
         data = None
     vals = []
@@ -88,16 +107,13 @@ async def screen_values(p: Principal, spec: dict) -> list:
             vals.append(float(m.group(1)))
             continue
         for cand in (path, "data." + path):
-            cur = data
             try:
-                for part in cand.split("."):
-                    cur = cur[part]
+                vals.append(_walk(data, cand))
                 break
-            except (KeyError, TypeError):
-                cur = None
-        if cur is None:
+            except (KeyError, TypeError, IndexError, StopIteration, ValueError):
+                continue
+        else:
             raise KeyError(path)
-        vals.append(cur)
     return vals
 
 
