@@ -154,3 +154,20 @@ def test_session_needs_key(monkeypatch):
     get_settings.cache_clear()
     c = TestClient(app)
     assert c.get("/api/session").status_code == 401
+
+
+def test_session_open_when_no_key_configured(monkeypatch):
+    from app.main import app
+    import app.main as m
+
+    monkeypatch.setenv("DEMO_MOBILE", "1")
+    monkeypatch.setenv("DEMO_PASSWORD", "p")
+    monkeypatch.delenv("DEMO_ACCESS_KEY")
+    get_settings.cache_clear()
+
+    async def fake():
+        return NS(token="tok", company="Acme", exp=0)
+
+    monkeypatch.setattr(m, "demo_session", fake)
+    r = TestClient(app).get("/api/session")
+    assert r.status_code == 200 and r.json() == {"token": "tok", "company": "Acme"}

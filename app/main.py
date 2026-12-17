@@ -93,9 +93,7 @@ async def session(request: Request, x_access_key: str = Header(default="")):
     _limit("session:" + (request.client.host if request.client else "?"), 30)
     if not s.demo_mobile or not s.demo_password:
         raise HTTPException(503, "Demo sign-in is not configured")
-    if not s.demo_access_key:
-        raise HTTPException(503, "DEMO_ACCESS_KEY is not configured")
-    if not same_key(x_access_key, s.demo_access_key):
+    if s.demo_access_key and not same_key(x_access_key, s.demo_access_key):  # no key configured = open demo, nothing is asked
         return JSONResponse({"message": "Access key required"}, status_code=401)
     try:
         sess = await demo_session()

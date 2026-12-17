@@ -18,7 +18,6 @@ services:
         sync: false
       - key: DEMO_PASSWORD
         sync: false
-      - key: DEMO_ACCESS_KEY
-        sync: false
+      # DEMO_ACCESS_KEY: leave UNSET for an open demo (no key prompt). Set it to require a key.
       - key: CLAUDE_MODEL
         value: claude-sonnet-5-5
