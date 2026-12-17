@@ -145,12 +145,19 @@ async def remote_events(history: list[dict], q: str, agent: str):
 async def ask(p: Principal, history: list[dict], q: str, agent: str = "super") -> dict:
     done = None
     err = None
-    stream = remote_events(history, q, agent) if REMOTE["url"] else run_turn(p, history, q, await _access(p), agent)
-    async for ev in stream:
-        if ev["type"] == "done":
-            done = ev
-        elif ev["type"] == "error":
-            err = ev["message"]
+    for attempt in range(2):  # one retry: a dropped connection on the hosted service is not a wrong answer
+        done = err = None
+        stream = remote_events(history, q, agent) if REMOTE["url"] else run_turn(p, history, q, await _access(p), agent)
+        try:
+            async for ev in stream:
+                if ev["type"] == "done":
+                    done = ev
+                elif ev["type"] == "error":
+                    err = ev["message"]
+        except Exception as e:  # noqa: BLE001
+            err = f"{type(e).__name__}: {e}"
+        if done:
+            break
     return {"done": done, "error": err}
 
 
