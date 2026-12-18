@@ -24,11 +24,26 @@ function save() {
 const uid = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
 
 /* ---------- session ---------- */
+function parseJwt(t) { try { return JSON.parse(decodeURIComponent(escape(atob(t.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))))); } catch (e) { return {}; } }
+/* Login from AutoRocket (like AI Boardroom): AutoRocket opens this page with ?token=<its JWT>. The token is kept for this tab only and removed from the address bar. */
+function handoffToken() {
+  const u = new URL(location.href); let t = u.searchParams.get("token") || "";
+  if (t) { try { sessionStorage.setItem(TOKENKEY, t); } catch (e) { /* ignore */ } u.searchParams.delete("token"); history.replaceState(null, "", u.pathname + (u.search || "") + u.hash); }
+  else { try { t = sessionStorage.getItem(TOKENKEY) || ""; } catch (e) { t = ""; } }
+  if (!t) return "";
+  const c = parseJwt(t);
+  if (!c.exp || c.exp * 1000 < Date.now() + 5000) { try { sessionStorage.removeItem(TOKENKEY); } catch (e) { /* ignore */ } return "expired"; }
+  return t;
+}
 async function getSession() {
+  const h = handoffToken();
+  if (h === "expired") throw new Error("Your AutoRocket session has expired. Please open AI Chat again from AutoRocket.");
+  if (h) { company = ""; return h; }
   let key = ""; try { key = sessionStorage.getItem(KEYSTORE) || ""; } catch (e) { /* ignore */ }
   const r = await fetch("/api/session", { headers: key ? { "x-access-key": key } : {} });
   const j = await r.json().catch(() => ({}));
   if (r.status === 401) { const err = new Error("ACCESS_KEY"); err.needKey = true; throw err; }
+  if (r.status === 503) throw new Error("Please open AI Chat from AutoRocket to sign in.");
   if (!r.ok || !j.token) throw new Error(j.message || j.detail || "Could not start the session");
   company = j.company || "";
   return j.token;
@@ -38,7 +53,7 @@ async function boot() {
     token = await getSession();
     $("gate").hidden = true; $("status").textContent = "";
     const m = await (await fetch("/api/meta", { headers: { Authorization: "Bearer " + token } })).json().catch(() => ({}));
-    meta = m || {};
+    meta = m || {}; if (!company && m.company) company = m.company;
     $("modelTag").textContent = "Backend ready"; $("who").textContent = (m.name || "") + (m.access ? " · " + m.access.tier_label : m.role ? " · " + String(m.role).toLowerCase() : "") + (company ? " · " + company : "");
     $("micBtn").hidden = !(m.voice && window.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
     const ag = await (await fetch("/api/agents", { headers: { Authorization: "Bearer " + token } })).json().catch(() => ({}));
@@ -50,7 +65,7 @@ async function boot() {
     else $("status").textContent = e.message;
   }
 }
-function claims() { try { return JSON.parse(decodeURIComponent(escape(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))))); } catch (e) { return {}; } }
+function claims() { return parseJwt(token); }
 
 /* ---------- safe markdown ---------- */
 function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }

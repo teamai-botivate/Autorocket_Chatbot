@@ -56,3 +56,6 @@ Deploy as is (or on Hostinger), add an "AI Chat" card in the AutoRocket frontend
 - **Attachments:** up to 4 files per question (PDF, image, Excel, CSV, text, 5 MB each). Read for that question only, never stored, treated as untrusted data.
 - **PDF report:** every answer has "PDF report", and the chat has "Chat PDF". It opens a clean report (company, user, date, tables, charts) in the browser's print dialog: choose **Save as PDF**.
 - **Access levels:** Organization owner (SUPERADMIN/COMPANY), Admin (ADMIN), User (everything else). Everything is limited to the signed-in company. Users cannot open AI CFO / AI Accountant and cannot see salary, bank, Tally or audit data. Click your name in the sidebar to see your level.
+
+### Login from AutoRocket (same as AI Boardroom)
+AutoRocket opens `https://<this-service>/?token=<AUTOROCKET_JWT>` (the short-lived token of `/auth/boardroom-token`, same `JWT_SECRET`). The page keeps the token for that tab only, removes it from the address bar, and every request then runs with that user's own role and company. To make this the only way in, leave `DEMO_MOBILE` / `DEMO_PASSWORD` unset in production: the page then asks the user to open it from AutoRocket. The demo login stays available while those are set.

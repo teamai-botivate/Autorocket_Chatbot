@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 
 from . import agents as agents_mod
 from .agent import run_turn
-from .auth import AuthError, access_token_for, demo_session, same_key, verify_token
+from .auth import AuthError, access_token_for, company_name, demo_session, same_key, verify_token
 from .config import ROOT, get_settings
 from .db import close_pool
 from .kb import catalog_for
@@ -111,7 +111,8 @@ async def meta(authorization: str | None = Header(default=None)):
     p = _principal(authorization)
     n = len(agents_mod.allowed_for(p))
     return {"model": get_settings().model, "role": p.role, "name": p.name, "tables": len(catalog_for(p).tables),
-            "voice": voice_mod.enabled(), "max_upload_mb": get_settings().max_upload_mb, "access": access_summary(p, n)}
+            "voice": voice_mod.enabled(), "max_upload_mb": get_settings().max_upload_mb, "access": access_summary(p, n),
+            "company": await company_name(authorization[7:].strip(), p.tenant_id)}
 
 
 @app.get("/api/agents")
@@ -165,7 +166,8 @@ async def chat(req: ChatReq, request: Request, authorization: str | None = Heade
 
     if agents_mod.get_agent(req.agent) and not agents_mod.can_use(p, req.agent):
         raise HTTPException(403, "This assistant is not available for your role.")
-    access = await access_token_for(p.user_id)
+    # demo login: the server's own AutoRocket session; login from AutoRocket (handoff): the user's own token, so the screen APIs apply HIS permissions
+    access = await access_token_for(p.user_id) or (authorization or "")[7:].strip()
 
     async def gen():
         agen = run_turn(p, [m.model_dump() for m in req.history], req.message, access, req.agent, [a.model_dump() for a in req.attachments] or None)

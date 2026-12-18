@@ -126,3 +126,25 @@ async def access_token_for(user_id: str) -> str:
         return sess.access if verify_token(sess.token).user_id == user_id else ""
     except Exception:
         return ""
+
+
+_names: dict[str, tuple[float, str]] = {}
+
+
+async def company_name(bearer: str, tenant_id: str) -> str:
+    """Display name of the user's company for a handoff login (one read-only GET, cached 10 minutes, best effort)."""
+    hit = _names.get(tenant_id)
+    if hit and hit[0] > time.time():
+        return hit[1]
+    name = ""
+    try:
+        async with httpx.AsyncClient(timeout=8) as c:
+            r = await c.get(f"{get_settings().autorocket_api_url}/company-profile", headers={"Authorization": f"Bearer {bearer}"})
+            if r.status_code == 200:
+                name = str((r.json().get("data") or {}).get("name") or "")[:120]
+    except Exception:  # noqa: BLE001
+        name = ""
+    if len(_names) > 500:
+        _names.clear()
+    _names[tenant_id] = (time.time() + 600, name)
+    return name

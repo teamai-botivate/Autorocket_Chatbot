@@ -204,3 +204,39 @@ def test_ui_has_voice_attach_pdf_and_access():
         assert i in html
     for f in ("toggleMic", "/api/transcribe", "openReport", "addFiles", "attachments:", "showAccess"):
         assert f in js
+
+
+# ---------- login from AutoRocket (handoff): the user's own token decides role, company and screen access ----------
+def test_handoff_token_is_used_for_role_and_screen_access(monkeypatch):
+    import app.main as m
+
+    seen = {}
+
+    async def fake_turn(p, history, message, access, agent_key, attachments=None):
+        seen.update(role=p.role, tier=p.tier, tenant=p.tenant_id, access=access)
+        yield {"type": "done", "content": "ok", "trace": [], "memory": "", "meta": {}}
+
+    async def fake_name(bearer, tenant):
+        seen["name_bearer"] = bearer
+        return "Acme Pvt Ltd"
+
+    async def no_demo(uid):
+        return ""
+
+    monkeypatch.setattr(m, "run_turn", fake_turn)
+    monkeypatch.setattr(m, "company_name", fake_name)
+    monkeypatch.setattr(m, "access_token_for", no_demo)
+    c = TestClient(m.app)
+    t = token("USER")
+    r = c.post("/api/chat", json={"message": "hi", "history": []}, headers={"Authorization": "Bearer " + t})
+    assert r.status_code == 200 and seen["role"] == "USER" and seen["tier"] == "user" and seen["tenant"] == TENANT
+    assert seen["access"] == t  # screen APIs run with the user's own token
+    j = c.get("/api/meta", headers={"Authorization": "Bearer " + t}).json()
+    assert j["company"] == "Acme Pvt Ltd" and j["access"]["tier"] == "user" and seen["name_bearer"] == t
+
+
+def test_ui_reads_token_from_url_and_cleans_it():
+    from app.main import app
+
+    js = TestClient(app).get("/app.js").text
+    assert 'searchParams.get("token")' in js and "history.replaceState" in js and "sessionStorage.setItem(TOKENKEY" in js
