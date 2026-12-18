@@ -50,3 +50,9 @@ Deploy as is (or on Hostinger), add an "AI Chat" card in the AutoRocket frontend
 - Table/column deny-lists in `app/policy.py` and the role rules are a proposal; get them signed off.
 - Business definitions (e.g. "pending") come from `data/autorocket_schema.json` descriptions; fix wording there to improve accuracy.
 - Regenerate that JSON when the Prisma schema changes.
+
+## Voice, attachments, PDF reports and access levels
+- **Voice:** the mic records a short clip, the server sends it to AssemblyAI and puts the text in the chat box (Hindi, English, Hinglish). Set `ASSEMBLYAI_API_KEY` on the server; without it the mic is hidden. Audio is never stored.
+- **Attachments:** up to 4 files per question (PDF, image, Excel, CSV, text, 5 MB each). Read for that question only, never stored, treated as untrusted data.
+- **PDF report:** every answer has "PDF report", and the chat has "Chat PDF". It opens a clean report (company, user, date, tables, charts) in the browser's print dialog: choose **Save as PDF**.
+- **Access levels:** Organization owner (SUPERADMIN/COMPANY), Admin (ADMIN), User (everything else). Everything is limited to the signed-in company. Users cannot open AI CFO / AI Accountant and cannot see salary, bank, Tally or audit data. Click your name in the sidebar to see your level.

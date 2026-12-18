@@ -22,7 +22,8 @@ from .auth import AuthError, access_token_for, demo_session, same_key, verify_to
 from .config import ROOT, get_settings
 from .db import close_pool
 from .kb import catalog_for
-from .policy import Principal
+from . import voice as voice_mod
+from .policy import Principal, access_summary
 
 if sys.platform == "win32":  # psycopg async needs the selector loop (local runs on Windows only)
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
@@ -52,6 +53,7 @@ async def security_headers(request: Request, call_next):
     resp = await call_next(request)
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["Referrer-Policy"] = "no-referrer"
+    resp.headers["Permissions-Policy"] = "microphone=(self), camera=(), geolocation=()"
     resp.headers["X-Frame-Options"] = "SAMEORIGIN"
     resp.headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'self'"
     return resp
@@ -107,7 +109,9 @@ async def session(request: Request, x_access_key: str = Header(default="")):
 @app.get("/api/meta")
 async def meta(authorization: str | None = Header(default=None)):
     p = _principal(authorization)
-    return {"model": get_settings().model, "role": p.role, "name": p.name, "tables": len(catalog_for(p).tables)}
+    n = len(agents_mod.allowed_for(p))
+    return {"model": get_settings().model, "role": p.role, "name": p.name, "tables": len(catalog_for(p).tables),
+            "voice": voice_mod.enabled(), "max_upload_mb": get_settings().max_upload_mb, "access": access_summary(p, n)}
 
 
 @app.get("/api/agents")
@@ -119,10 +123,29 @@ async def list_agents(authorization: str | None = Header(default=None)):
     ]}
 
 
+@app.post("/api/transcribe")
+async def transcribe(request: Request, authorization: str | None = Header(default=None)):
+    p = _principal(authorization)
+    _limit("voice:" + p.user_id, 12)
+    if not voice_mod.enabled():
+        raise HTTPException(503, "Voice input is not configured")
+    audio = await request.body()
+    try:
+        return {"text": await voice_mod.transcribe(audio)}
+    except voice_mod.VoiceError as e:
+        raise HTTPException(422, str(e)) from None
+
+
 class ChatMsg(BaseModel):
     role: str
     content: str = Field(default="", max_length=8000)
     memory: str | None = Field(default=None, max_length=3000)
+
+
+class Attachment(BaseModel):
+    name: str = Field(max_length=120)
+    mime: str = Field(default="", max_length=100)
+    data: str = Field(max_length=8_000_000)  # base64
 
 
 class ChatReq(BaseModel):
@@ -130,6 +153,7 @@ class ChatReq(BaseModel):
     history: list[ChatMsg] = Field(default_factory=list, max_length=40)
     company: str = Field(default="", max_length=120)
     agent: str = Field(default="super", max_length=40)
+    attachments: list[Attachment] = Field(default_factory=list, max_length=4)
 
 
 @app.post("/api/chat")
@@ -144,7 +168,7 @@ async def chat(req: ChatReq, request: Request, authorization: str | None = Heade
     access = await access_token_for(p.user_id)
 
     async def gen():
-        agen = run_turn(p, [m.model_dump() for m in req.history], req.message, access, req.agent)
+        agen = run_turn(p, [m.model_dump() for m in req.history], req.message, access, req.agent, [a.model_dump() for a in req.attachments] or None)
         try:
             async for ev in agen:
                 if await request.is_disconnected():

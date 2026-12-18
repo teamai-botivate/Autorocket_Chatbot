@@ -11,7 +11,7 @@ const SUGGESTIONS = [
   "Which tasks are overdue, by person?",
   "Leads created this month by source",
 ];
-let token = "", company = "", convs = [], current = null, busy = false, abortCtl = null, charts = [], agents = [], agentKey = null;
+let meta = {}, pending = [], rec = null, token = "", company = "", convs = [], current = null, busy = false, abortCtl = null, charts = [], agents = [], agentKey = null;
 
 /* ---------- storage ---------- */
 function load() { try { convs = JSON.parse(localStorage.getItem(STORE) || "[]"); } catch (e) { convs = []; } }
@@ -38,7 +38,9 @@ async function boot() {
     token = await getSession();
     $("gate").hidden = true; $("status").textContent = "";
     const m = await (await fetch("/api/meta", { headers: { Authorization: "Bearer " + token } })).json().catch(() => ({}));
-    $("modelTag").textContent = "Backend ready"; $("who").textContent = (m.name || "") + (m.role ? " · " + String(m.role).toLowerCase() : "") + (company ? " · " + company : "");
+    meta = m || {};
+    $("modelTag").textContent = "Backend ready"; $("who").textContent = (m.name || "") + (m.access ? " · " + m.access.tier_label : m.role ? " · " + String(m.role).toLowerCase() : "") + (company ? " · " + company : "");
+    $("micBtn").hidden = !(m.voice && window.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
     const ag = await (await fetch("/api/agents", { headers: { Authorization: "Bearer " + token } })).json().catch(() => ({}));
     agents = ag.agents || [];
     if (!convs.length) load();
@@ -154,15 +156,21 @@ function renderMessages() {
   if (!msgs.length) { renderWelcome(box); return; }
   msgs.forEach((m, idx) => {
     const row = el("div", "msg " + m.role), b = el("div", "bubble");
-    if (m.role === "user") b.textContent = m.content || "";
+    if (m.role === "user") {
+      b.textContent = m.content || "";
+      if (m.files && m.files.length) { const fc = el("div", "fchips"); m.files.forEach((n) => fc.append(el("span", "chip", "📎 " + n))); b.append(fc); }
+    }
     else {
       if (m.error) b.classList.add("err");
       const sp = splitBlocks(m.content), body = el("div"); body.innerHTML = md(sp.text); b.append(body); renderBlocks(sp.blocks, b);
       if (m.stopped) b.append(el("div", "stopped", "(stopped)"));
-      if (m.meta && !busy) {
-        const a = el("div", "acts"), w = el("button", "why", "ⓘ Why this answer?"), panel = whyPanel(m, idx > 0 ? msgs[idx - 1].content : "");
-        panel.hidden = true; w.onclick = () => { panel.hidden = !panel.hidden; w.classList.toggle("on", !panel.hidden); };
-        a.append(w); b.append(a, panel);
+      if (!busy && !m.error && m.content) {
+        const a = el("div", "acts"), pb = el("button", "pdf", "⬇ PDF report"); pb.type = "button"; pb.onclick = () => openReport([idx]); a.append(pb);
+        if (m.meta) {
+          const w = el("button", "why", "ⓘ Why this answer?"), panel = whyPanel(m, idx > 0 ? msgs[idx - 1].content : "");
+          panel.hidden = true; w.onclick = () => { panel.hidden = !panel.hidden; w.classList.toggle("on", !panel.hidden); };
+          a.append(w); b.append(a, panel);
+        } else b.append(a);
       }
     }
     row.append(b); box.append(row);
@@ -225,18 +233,20 @@ function route() {
 }
 
 /* ---------- streaming ---------- */
-function setBusy(b) { busy = b; $("sendBtn").hidden = b; $("stopBtn").hidden = !b; $("input").disabled = b; }
+function setBusy(b) { busy = b; $("sendBtn").hidden = b; $("stopBtn").hidden = !b; $("input").disabled = b; $("attachBtn").disabled = b; $("micBtn").disabled = b || !!(rec && rec.transcribing); }
 function friendlyTool(t) { return t.name === "app_api" ? (t.label || "Reading the AutoRocket screen") : t.name === "describe_app_api" ? "Reading screen rules" : t.name === "run_sql" ? (t.label || "Querying your data") : t.name === "describe_tables" ? "Reading table definitions" : "Finding the right tables"; }
 async function send() {
-  const text = $("input").value.trim(); if (busy || !text || !agentKey) return;
+  let text = $("input").value.trim(); if (busy || (!text && !pending.length) || !agentKey) return;
+  if (!text) text = "Please review the attached file" + (pending.length > 1 ? "s" : "") + " and summarise the key points.";
+  const files = pending.splice(0), fnames = files.map((f) => f.name); renderChips();
   $("status").textContent = "";
   if (!current) { current = { id: uid(), agent: agentKey, title: text.slice(0, 48), ts: Date.now(), messages: [] }; convs.unshift(current); }
-  const history = current.messages.filter((m) => !m.error).slice(-20).map((m) => ({ role: m.role, content: m.content, memory: m.memory || undefined }));
-  current.messages.push({ role: "user", content: text });
+  const history = current.messages.filter((m) => !m.error).slice(-20).map((m) => ({ role: m.role, content: m.content + (m.files && m.files.length ? "\n[The user attached: " + m.files.join(", ") + "]" : ""), memory: m.memory || undefined }));
+  current.messages.push({ role: "user", content: text, files: fnames.length ? fnames : undefined });
   $("input").value = ""; autosize(); renderConvs();
-  await stream(text, history);
+  await stream(text, history, files);
 }
-async function stream(text, history) {
+async function stream(text, history, files) {
   setBusy(true);
   const live = { role: "assistant", content: "" }; current.messages.push(live); renderMessages();
   const tools = {}; let shown = 0, finished = false, timer = null, drainOk = null;
@@ -287,7 +297,7 @@ async function stream(text, history) {
   const drain = () => new Promise((ok) => { finished = true; if (shown >= live.content.length) { if (timer) { clearInterval(timer); timer = null; } paint(); ok(); } else { drainOk = ok; kick(); } });
   abortCtl = new AbortController(); paint();
   try {
-    const res = await fetch("/api/chat", { method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: JSON.stringify({ message: text, history, company, agent: current.agent || agentKey }), signal: abortCtl.signal });
+    const res = await fetch("/api/chat", { method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: JSON.stringify({ message: text, history, company, agent: current.agent || agentKey, attachments: (files || []).map((f) => ({ name: f.name, mime: f.mime, data: f.data })) }), signal: abortCtl.signal });
     if (res.status === 401) { token = ""; await boot(); throw new Error("Session expired. Please send again."); }
     if (!res.ok) { let m = "Request failed (" + res.status + ")"; try { const j = await res.json(); m = j.detail || j.message || m; } catch (e) { /* none */ } throw new Error(m); }
     const rd = res.body.getReader(), dec = new TextDecoder(); let buf = "";
@@ -313,6 +323,98 @@ async function stream(text, history) {
     abortCtl = null; setBusy(false); current.ts = Date.now(); save(); renderConvs(); renderMessages();
   }
 }
+
+/* ---------- attachments ---------- */
+const ALLOWED_EXT = /\.(pdf|png|jpe?g|gif|webp|xlsx|xlsm|csv|tsv|txt|md|json)$/i;
+function renderChips() {
+  const box = $("chips"); box.textContent = ""; box.hidden = !pending.length;
+  pending.forEach((f, i) => {
+    const c = el("span", "chip"), x = el("button", null, "×"); x.type = "button"; x.title = "Remove"; x.onclick = () => { pending.splice(i, 1); renderChips(); };
+    c.append(el("span", null, "📎 " + f.name), x); box.append(c);
+  });
+}
+function readFile(f) {
+  return new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = () => no(new Error("Could not read " + f.name)); r.readAsDataURL(f); });
+}
+async function addFiles(list) {
+  const max = (meta.max_upload_mb || 5) * 1024 * 1024; $("status").textContent = "";
+  for (const f of Array.from(list || [])) {
+    if (pending.length >= 4) { $("status").textContent = "You can attach up to 4 files."; break; }
+    if (!ALLOWED_EXT.test(f.name)) { $("status").textContent = f.name + ": unsupported file type. Use PDF, image, Excel, CSV or text."; continue; }
+    if (f.size > max) { $("status").textContent = f.name + ": too large (limit " + (meta.max_upload_mb || 5) + " MB)."; continue; }
+    try { pending.push({ name: f.name, mime: f.type || "", data: await readFile(f) }); } catch (e) { $("status").textContent = e.message; }
+  }
+  renderChips();
+}
+
+/* ---------- voice (record, then AssemblyAI turns it into text on the server) ---------- */
+function micUi(state, secs) {
+  const b = $("micBtn"); b.classList.toggle("rec", state === "rec"); b.classList.toggle("wait", state === "wait");
+  b.textContent = state === "rec" ? "⏹ " + Math.floor(secs / 60) + ":" + String(secs % 60).padStart(2, "0") : state === "wait" ? "…" : "🎤";
+  b.title = state === "rec" ? "Stop and transcribe" : "Speak your question";
+}
+async function toggleMic() {
+  if (rec && rec.transcribing) return;
+  if (rec) { rec.stop(); return; }
+  $("status").textContent = "";
+  let stream; try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e) { $("status").textContent = "Microphone permission is needed for voice input."; return; }
+  const type = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg"].find((t) => MediaRecorder.isTypeSupported(t)) || "";
+  const mr = new MediaRecorder(stream, type ? { mimeType: type } : undefined), chunks = []; let secs = 0;
+  const st = { transcribing: false, stop() { if (mr.state !== "inactive") mr.stop(); } };
+  rec = st; micUi("rec", 0);
+  const tm = setInterval(() => { secs++; micUi("rec", secs); if (secs >= 110) st.stop(); }, 1000);
+  mr.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+  mr.onstop = async () => {
+    clearInterval(tm); stream.getTracks().forEach((t) => t.stop()); st.transcribing = true; micUi("wait");
+    try {
+      const blob = new Blob(chunks, { type: mr.mimeType || "audio/webm" });
+      const r = await fetch("/api/transcribe", { method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": blob.type }, body: blob });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.detail || "Voice input failed");
+      const i = $("input"); i.value = (i.value ? i.value.trimEnd() + " " : "") + j.text; autosize(); i.focus();
+    } catch (e) { $("status").textContent = e.message; }
+    finally { rec = null; micUi("idle"); }
+  };
+  mr.start();
+}
+
+/* ---------- PDF report (the browser's own print-to-PDF: works for every language, tables and charts) ---------- */
+function reportBody(idx, canvases) {
+  const m = current.messages[idx], sp = splitBlocks(m.content); let ci = 0, extra = "";
+  sp.blocks.forEach((b) => {
+    if (b.kind === "kpi" && Array.isArray(b.data)) extra += '<div class="kpis">' + b.data.slice(0, 6).map((k) => '<div class="kpi"><div class="l">' + esc(String(k.label ?? "")) + '</div><div class="v">' + esc(String(k.value ?? "")) + "</div>" + (k.delta ? '<div class="d">' + esc(String(k.delta)) + "</div>" : "") + "</div>").join("") + "</div>";
+    else if (b.kind === "chart") { const cv = canvases[ci++]; if (cv) { try { extra += '<div class="ch"><img src="' + cv.toDataURL("image/png") + '"></div>'; } catch (e) { /* tainted or empty */ } } }
+  });
+  return extra + md(sp.text);
+}
+function openReport(idxs) {
+  const a = agentOf(current && current.agent) || agentOf(agentKey) || { name: "AutoRocket AI" }, c = claims(), rows = $("messages").children;
+  const now = new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" });
+  let body = "";
+  idxs.forEach((i) => {
+    const m = current.messages[i]; if (!m || m.role !== "assistant" || !m.content) return;
+    const q = i > 0 && current.messages[i - 1].role === "user" ? current.messages[i - 1] : null;
+    const cvs = rows[i] ? Array.from(rows[i].querySelectorAll("canvas")) : [];
+    body += '<section>' + (q ? '<div class="q"><b>Question</b><p>' + esc(q.content || "") + (q.files && q.files.length ? '<br><small>Attached: ' + esc(q.files.join(", ")) + "</small>" : "") + "</p></div>" : "") + '<div class="a">' + reportBody(i, cvs) + "</div></section>";
+  });
+  if (!body) { $("status").textContent = "Nothing to export yet."; return; }
+  const title = "AutoRocket-" + a.name.replace(/\s+/g, "-") + "-" + new Date().toISOString().slice(0, 10);
+  const css = "@page{size:A4;margin:16mm 14mm}*{box-sizing:border-box}body{font:13px/1.55 system-ui,Segoe UI,Roboto,Arial,sans-serif;color:#172033;margin:0}header{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid #4f39f6;padding-bottom:10px;margin-bottom:14px}.brand{font-size:20px;font-weight:800;letter-spacing:.5px;color:#4f39f6}.brand small{display:block;color:#667085;font-size:11px;font-weight:500;letter-spacing:0}.meta{font-size:11.5px;color:#475467;text-align:right}.meta b{color:#172033}section{margin:0 0 16px;break-inside:auto}.q{background:#ecebfe;border-radius:8px;padding:8px 12px;margin-bottom:8px}.q p{margin:2px 0 0}.a h3,.a h4,.a h5{margin:12px 0 4px}table{border-collapse:collapse;width:100%;margin:8px 0;font-size:12px;break-inside:avoid}th,td{border:1px solid #d0d5dd;padding:5px 8px;text-align:left;vertical-align:top}th{background:#f2f4f7}tr:nth-child(even) td{background:#fafafa}p{margin:6px 0}ul,ol{margin:6px 0;padding-left:20px}code,pre{background:#f2f4f7;border-radius:4px;font-size:11.5px}pre{padding:8px;white-space:pre-wrap}.kpis{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.kpi{border:1px solid #d0d5dd;border-radius:8px;padding:6px 10px;min-width:110px}.kpi .l{font-size:11px;color:#667085}.kpi .v{font-size:16px;font-weight:700}.kpi .d{font-size:11px;color:#475467}.ch img{max-width:100%;max-height:300px;margin:8px 0}footer{margin-top:18px;border-top:1px solid #d0d5dd;padding-top:8px;font-size:10.5px;color:#667085}";
+  const html = "<!doctype html><html><head><meta charset='utf-8'><title>" + esc(title) + "</title><style>" + css + "</style></head><body><header><div class='brand'>AUTOROCKET AI<small>" + esc(a.name) + " · Report</small></div><div class='meta'><div><b>" + esc(company || "Company") + "</b></div><div>Prepared for " + esc(c.name || "user") + (meta.access ? " (" + esc(meta.access.tier_label) + ")" : "") + "</div><div>" + esc(now) + " IST</div></div></header>" + body + "<footer>Generated by AutoRocket AI from live AutoRocket data (read-only). Figures are as of the time above; verify important numbers on the AutoRocket screens named in each answer.</footer></body></html>";
+  const w = window.open("", "_blank");
+  if (!w) { $("status").textContent = "Please allow pop-ups for this site to download the PDF."; return; }
+  w.document.open(); w.document.write(html); w.document.close();
+  const go = () => { try { w.focus(); w.print(); } catch (e) { /* user can press Ctrl+P */ } };
+  if (w.document.readyState === "complete") setTimeout(go, 400); else w.onload = () => setTimeout(go, 300);
+}
+function showAccess() {
+  const a = meta.access; if (!a) return; const b = $("accBody"); b.textContent = "";
+  const tier = el("div"); tier.append(el("span", "tier", a.tier_label)); b.append(tier);
+  b.append(el("p", null, "Company: " + (company || a.company || "this company") + ". " + a.scope));
+  const ul = el("ul"); a.rules.forEach((r) => ul.append(el("li", null, r))); b.append(ul);
+  b.append(el("p", null, a.agents + " agent" + (a.agents === 1 ? "" : "s") + " available to you. This assistant is read-only: it never changes or deletes anything."));
+  $("accessBox").hidden = false;
+}
 function autosize() { const t = $("input"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 160) + "px"; }
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -323,6 +425,16 @@ document.addEventListener("DOMContentLoaded", () => {
   $("search").oninput = renderConvs;
   $("composer").onsubmit = (e) => { e.preventDefault(); send().catch((er) => { $("status").textContent = er.message; setBusy(false); }); };
   $("stopBtn").onclick = () => { if (abortCtl) abortCtl.abort(); };
+  $("attachBtn").onclick = () => $("fileIn").click();
+  $("fileIn").onchange = (e) => { addFiles(e.target.files); e.target.value = ""; };
+  $("micBtn").onclick = () => { toggleMic().catch((e) => { $("status").textContent = e.message; rec = null; micUi("idle"); }); };
+  $("pdfChatBtn").onclick = () => { if (!current) { $("status").textContent = "Nothing to export yet."; return; } openReport(current.messages.map((m, i) => i).filter((i) => current.messages[i].role === "assistant" && !current.messages[i].error)); };
+  $("who").onclick = showAccess; $("accClose").onclick = () => { $("accessBox").hidden = true; }; $("accessBox").onclick = (e) => { if (e.target === $("accessBox")) $("accessBox").hidden = true; };
+  const comp = $("composer");
+  ["dragenter", "dragover"].forEach((ev) => comp.addEventListener(ev, (e) => { e.preventDefault(); comp.classList.add("drag"); }));
+  ["dragleave", "drop"].forEach((ev) => comp.addEventListener(ev, (e) => { e.preventDefault(); comp.classList.remove("drag"); }));
+  comp.addEventListener("drop", (e) => { if (e.dataTransfer && e.dataTransfer.files.length) addFiles(e.dataTransfer.files); });
+  $("input").addEventListener("paste", (e) => { const fs = Array.from((e.clipboardData && e.clipboardData.files) || []); if (fs.length) { e.preventDefault(); addFiles(fs); } });
   $("input").oninput = autosize;
   $("input").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("composer").requestSubmit(); } };
   $("keyBtn").onclick = () => { const v = $("keyIn").value.trim(); if (!v) return; try { sessionStorage.setItem(KEYSTORE, v); } catch (e) { /* ignore */ } $("keyErr").textContent = ""; boot(); };

@@ -21,7 +21,7 @@
       <input id="search" placeholder="Search chats…" autocomplete="off">
       <div id="convList"></div>
     </div>
-    <div id="who" class="who"></div>
+    <button id="who" class="who whobtn" type="button" title="Your access level"></button>
   </aside>
   <main id="main" class="main">
     <header id="topbar" class="topbar">
@@ -40,11 +40,16 @@
     </section>
 
     <section id="workspace" hidden>
+      <div class="wtools"><button id="pdfChatBtn" type="button" class="ghost" title="Download this chat as a PDF report">&#11015; Chat PDF</button></div>
       <div id="messages"></div>
       <div id="status"></div>
       <form id="composer">
+        <div id="chips" class="chips" hidden></div>
         <div class="row">
+          <button id="attachBtn" type="button" class="icon" title="Attach a file (PDF, image, Excel, CSV, text)" aria-label="Attach a file">&#128206;</button>
+          <input id="fileIn" type="file" multiple hidden accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.xlsx,.xlsm,.csv,.tsv,.txt,.md,.json">
           <textarea id="input" rows="1" maxlength="4000" placeholder="Ask anything about your business data…"></textarea>
+          <button id="micBtn" type="button" class="icon" title="Speak your question" aria-label="Speak your question" hidden>&#127908;</button>
           <button id="sendBtn" class="primary" type="submit">Send</button>
           <button id="stopBtn" type="button" hidden>Stop</button>
         </div>
@@ -61,6 +66,7 @@
     <div id="keyErr" class="lerr"></div>
   </div>
 </div>
+<div id="accessBox" class="overlay" hidden><div class="card"><h2 id="accTitle">Your access</h2><div id="accBody"></div><button id="accClose" class="primary" type="button">Close</button></div></div>
 <div class="sidebar-backdrop" id="backdrop"></div>
 <script src="vendor/chart.umd.min.js"></script>
 <script src="app.js"></script>
