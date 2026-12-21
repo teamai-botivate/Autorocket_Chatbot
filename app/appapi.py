@@ -40,7 +40,7 @@ def catalog_text(allowed: "frozenset[str] | None" = None) -> str:
     for k, e in sorted(registry().items()):
         if allowed is not None and k not in allowed:
             continue
-        params = ", ".join(f"{p['name']}{'*' if p.get('required') else ''}" for p in e.get("params", []))
+        params = "; ".join(f"{p['name']}{'*' if p.get('required') else ''}: {str(p.get('desc',''))[:70]}" for p in e.get("params", []))
         pp = _PH.findall(e["path"])
         lines.append(f"{k} — {e.get('title','')}. Use for: {str(e.get('use_when',''))[:140]} Params: {params or 'none'}" + (f" Path params: {pp}" if pp else ""))
     return "\n".join(lines)

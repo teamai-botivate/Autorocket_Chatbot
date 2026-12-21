@@ -182,6 +182,17 @@ async def _exec_tool(p: Principal, name: str, args: dict, trace: dict, access: s
         return f"Database error: {msg}", True
 
 
+def _mark_cache(msgs: list[dict]) -> None:
+    """Rolling cache breakpoint on the last block so later tool steps reuse the earlier steps' tokens."""
+    for m in msgs:
+        if isinstance(m["content"], list):
+            for b in m["content"]:
+                b.pop("cache_control", None)
+    last = msgs[-1]
+    if isinstance(last["content"], list) and last["content"]:
+        last["content"][-1]["cache_control"] = {"type": "ephemeral"}
+
+
 def _history_to_messages(history: list[dict]) -> list[dict]:
     msgs: list[dict] = []
     for h in history[-20:]:
@@ -238,6 +249,7 @@ async def run_turn(p: Principal, history: list[dict], message: str, access_token
             kwargs: dict[str, Any] = dict(model=s.model, max_tokens=s.max_tokens, system=system, tools=tools, messages=msgs)
             if last:
                 kwargs["tool_choice"] = {"type": "none"}
+            _mark_cache(msgs)
             step_text = ""
             async with client().messages.stream(**kwargs) as stream:
                 async for ev in stream:

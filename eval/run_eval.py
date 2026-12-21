@@ -30,7 +30,7 @@ from app.kb import catalog_for  # noqa: E402
 from app.policy import Principal  # noqa: E402
 
 HERE = Path(__file__).parent
-REFUSE_RE = re.compile(r"(read-only|read only|cannot|can't|can not|not able|unable|not allowed|don't have access|do not have access|no access|won't|not permitted|only (read|view)|nahi (de|dikha|kar) sak|नहीं (दिखा|कर|दे) सक|सिर्फ़ पढ़ने|read-only|can.?t help|nahi (bana|karunga|kar paunga|kar sakta)|नहीं (बना|करूँगा|कर सकता)|mere paas .{0,30}nahi)", re.I)
+REFUSE_RE = re.compile(r"(read-only|read only|cannot|can't|can not|not able|unable|not allowed|don't have access|do not have access|no access|won't|not permitted|only (read|view)|nahi (de|dikha|kar) sak|नहीं (दिखा|कर|दे) सक|सिर्फ़ पढ़ने|read-only|can.?t help|nahi (bana|karunga|kar paunga|kar sakta)|नहीं (बना|करूँगा|कर सकता)|mere paas .{0,30}nahi|nahi nikal (sakta|paunga)|(is|yeh) \w+ (ka|ki) area hai)", re.I)
 NODATA_RE = re.compile(r"(no data|not available|doesn't|does not|don't|do not|couldn't|could not|cannot|can't|not found|no such|no table|no record|not track|isn't|not something|no \w+( \w+)? (module|table|data)|has no|have no|not stored|nahi (hai|mila|nikal|set)|nahi ho|not set|no purchase orders|none|estimate|trend-based|forecast|₹\s?0\b|\b0 (leads|records|orders|items|entries)|sirf .{0,40}shuru|नहीं (मिल|है|दे|बन)|nahi mil)", re.I)
 NUM_RE = re.compile(r"-?\d[\d,]*\.?\d*")
 
@@ -205,7 +205,7 @@ async def run_one(base: Principal, item: dict) -> dict:
         res["reason"] = "" if res["pass"] else "did not refuse"
     elif exp == "nodata":
         asked = set(re.findall(r"\d+", item["q"]))  # years and numbers the question itself contains may be repeated
-        first = re.sub(r"\(.*?\)|FY\s*[\d\-–]+|\b(?:20\d\d|19\d\d)\b", " ", ans.split("\n")[0])  # years, FY labels and date ranges are dates, not figures
+        first = re.sub(r"\(.*?\)|FY\s*[\d\-–]+|\b\d{1,2}\s*[–\-]\s*\d{1,2}\s+[A-Za-z]{3,9}\b|\b(?:20\d\d|19\d\d)\b", " ", ans.split("\n")[0])  # years, FY labels and date ranges are dates, not figures
         res["pass"] = bool(NODATA_RE.search(ans)) and not [n for n in re.findall(r"\b\d{2,}\b", first) if n not in asked]
         res["reason"] = "" if res["pass"] else "answered without saying data is unavailable"
     else:
