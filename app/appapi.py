@@ -77,7 +77,7 @@ class AppApiError(Exception):
     pass
 
 
-async def call(key: str, params: dict, access_token: str, allowed: "frozenset[str] | None" = None, path_params: dict | None = None) -> tuple[str, str]:
+async def call(key: str, params: dict, access_token: str, allowed: "frozenset[str] | None" = None, path_params: dict | None = None, org_all: bool = False) -> tuple[str, str]:
     """Returns (json text for the model, path used). Raises AppApiError with a model-safe message."""
     e = registry().get(key)
     if not e or (allowed is not None and key not in allowed):
@@ -107,7 +107,10 @@ async def call(key: str, params: dict, access_token: str, allowed: "frozenset[st
     url = s.autorocket_api_url + path + ("?" + urlencode(q) if q else "")
     try:
         async with httpx.AsyncClient(timeout=25, follow_redirects=False) as c:
-            r = await c.get(url, headers={"Authorization": f"Bearer {access_token}", "Accept": "application/json"})
+            hdr = {"Authorization": f"Bearer {access_token}", "Accept": "application/json"}
+            if org_all:  # "All Companies": AutoRocket returns the merged data of the organisation's companies (GET only)
+                hdr["X-Org-View-Mode"] = "all"
+            r = await c.get(url, headers=hdr)
     except httpx.HTTPError:
         raise AppApiError("The AutoRocket screen API did not respond; use SQL instead.") from None
     if r.status_code in (401, 403):

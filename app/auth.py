@@ -14,11 +14,32 @@ import httpx
 import jwt
 
 from .config import get_settings
+from .guard import TENANT_RE
 from .policy import Principal
 
 
 class AuthError(Exception):
     pass
+
+
+def _companies(comps: object, home: str) -> tuple[tuple[str, str], ...]:
+    """The organisation's companies of an "All Companies" token: 2..10 distinct valid ids, the home company among them, else ignored."""
+    if not isinstance(comps, list):
+        return ()
+    out: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for x in comps:
+        if not isinstance(x, dict):
+            continue
+        cid = x.get("id")
+        if not isinstance(cid, str) or not TENANT_RE.match(cid) or cid in seen:
+            continue
+        name = "".join(ch for ch in str(x.get("name") or "") if ch.isprintable() and ch not in "\r\n").strip()[:80] or cid
+        seen.add(cid)
+        out.append((cid, name))
+        if len(out) >= 10:
+            break
+    return tuple(out) if len(out) >= 2 and home in seen else ()
 
 
 def verify_token(token: str) -> Principal:
@@ -36,8 +57,7 @@ def verify_token(token: str) -> Principal:
         raise AuthError("Token has no user or company.")
     agents = c.get("agents")
     agents = tuple(sorted({a.strip().lower() for a in agents if isinstance(a, str) and a.strip()})) if isinstance(agents, list) else None
-    comps = c.get("companies")
-    multi = isinstance(comps, list) and sum(1 for x in comps if isinstance(x, dict) and x.get("id")) >= 2
+    comps = _companies(c.get("companies"), tid)
     pages = ids = None
     t = c.get("tally")
     if isinstance(t, dict) and isinstance(t.get("pages"), list):
@@ -45,7 +65,7 @@ def verify_token(token: str) -> Principal:
         cid = t.get("companyIds")
         ids = tuple(x for x in cid if isinstance(x, str)) if isinstance(cid, list) else None
     return Principal(user_id=uid, tenant_id=tid, role=role, name=str(c.get("name") or "")[:80],
-                     agents=agents, multi_company=multi, tally_pages=pages, tally_company_ids=ids)
+                     agents=agents, multi_company=bool(comps), companies=comps, tally_pages=pages, tally_company_ids=ids)
 
 
 def same_key(given: str, expected: str) -> bool:

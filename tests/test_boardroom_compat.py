@@ -29,7 +29,7 @@ def H(role="SUPERADMIN", **c):
 
 # ---------- claims ----------
 def test_claims_parsed_defensively():
-    p = verify_token(token("ADMIN", agents=["CFO", " coo ", 5, ""], companies=[{"id": "a", "name": "A"}, {"id": "b"}],
+    p = verify_token(token("ADMIN", agents=["CFO", " coo ", 5, ""], companies=[{"id": TENANT, "name": "A"}, {"id": "comp-bbbbbb"}],
                            tally={"pages": ["gst", 3], "companyIds": ["c1", 9]}))
     assert p.agents == ("cfo", "coo") and p.multi_company is True
     assert p.tally_pages == ("gst",) and p.tally_company_ids == ("c1",)
@@ -95,7 +95,7 @@ def test_api_agents_and_chat_403_for_non_granted_agent(monkeypatch):
 def test_accountant_409_in_all_companies_mode():
     from app.main import app
 
-    comps = [{"id": "a", "name": "A"}, {"id": "b", "name": "B"}]
+    comps = [{"id": TENANT, "name": "A"}, {"id": "comp-bbbbbb", "name": "B"}]
     r = TestClient(app).post("/api/chat", json={"message": "gst?", "agent": "accountant"}, headers=H("SUPERADMIN", companies=comps))
     assert r.status_code == 409 and "one company at a time" in r.json()["detail"]
 

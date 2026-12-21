@@ -4,7 +4,9 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import json
+import re
 import time
+from decimal import Decimal
 from collections.abc import AsyncIterator
 from functools import lru_cache
 from pathlib import Path
@@ -118,6 +120,17 @@ def system_blocks(p: Principal, ag: "agents_mod.AgentDef | None" = None, with_sc
         f"Today is {now:%A, %d %B %Y}, {now:%H:%M} India time (IST). "
         f"Signed-in user: {p.name or 'user'} (role: {p.role.lower()}, access level: {p.tier}). Company: {company}."
     )
+    if p.multi_company and not no_tools:  # organisation view: only the dynamic block changes, the cached static block stays identical
+        names = ", ".join(n for _, n in p.companies)
+        dynamic += (
+            f"\n\n# ORGANISATION VIEW (All Companies, {len(p.companies)} companies: {names})\n"
+            "- The user chose All Companies in AutoRocket: every answer must cover all these companies.\n"
+            "- SQL results arrive company by company (the same query was run for each). Present the answer company by company with the company name as the heading; never mix companies.\n"
+            "- Give ONE grand total across companies only when the tool result contains an 'ALL COMPANIES TOTAL (computed by the system)' block. Never compute totals yourself, except per-group sums when the user asks for them, and then say they are your own sums.\n"
+            "- Name every company that has no records or could not be read; do not skip it.\n"
+            "- Screen (app_api) data is merged by AutoRocket across the companies: present it per company too, using the company field when the data has one.\n"
+            "- Tally books are not available in this view (one company at a time)."
+        )
     if ag and ag.knowledge:  # routed knowledge goes in the non-cached block so the cached static block stays identical
         files = guide_mod.route_topics(question, history_text)
         dynamic += ("\n\nYou have no data tools; answer from the knowledge base only.\n\n# KNOWLEDGE BASE (topics: " + guide_mod.topic_label(files) + ")\n" + guide_mod.knowledge_text(files))
@@ -151,6 +164,76 @@ def friendly_db_error(e: Exception) -> str:
     return m[:300]
 
 
+_RATIO_RE = re.compile(r"(avg|average|pct|percent|rate|ratio|per_)", re.I)
+MULTI_SQL_CONCURRENCY = 4
+MULTI_CHAR_BUDGET = 18000
+
+
+def _num(v: Any) -> bool:
+    return isinstance(v, (int, float, Decimal)) and not isinstance(v, bool)
+
+
+def _fmt_total(d: Decimal) -> Any:
+    return int(d) if d == d.to_integral_value() else float(round(d, 4))
+
+
+def _multi_total(cols: list[str], one_rows: list[list]) -> str:
+    """Column-wise sum over the companies' single rows (Decimal-safe). Ratio-like columns and non-numeric columns show '-'."""
+    parts = []
+    for i, c in enumerate(cols):
+        vals = [r[i] for r in one_rows]
+        nums = [v for v in vals if _num(v)]
+        if _RATIO_RE.search(c) or not nums or any(v is not None and not _num(v) for v in vals):
+            parts.append(f"{c}: -")
+        else:
+            parts.append(f"{c}: {_fmt_total(sum((Decimal(str(v)) for v in nums), Decimal(0)))}")
+    return "; ".join(parts)
+
+
+async def _run_sql_multi(p: Principal, sql: str, cat, trace: dict, s) -> tuple[str, bool]:
+    """Organisation view: the SAME query once per company (each company's id as the tenant), never across companies."""
+    gs = [(cid, name, guard(sql, cat, cid, s.max_rows, p.tally_company_ids, False)) for cid, name in p.companies]  # GuardError = same for all
+    trace["sql"] = gs[0][2].original
+    trace["tables"] = gs[0][2].tables
+    sem = asyncio.Semaphore(MULTI_SQL_CONCURRENCY)
+
+    async def one(g):
+        async with sem:
+            try:
+                return await run_read_only(g.sql, s.max_rows, s.statement_timeout_ms), None
+            except Exception as e:  # noqa: BLE001
+                return None, e
+
+    results = await asyncio.gather(*[one(g) for _, _, g in gs])
+    n = len(gs)
+    ok = [(name, r) for (cid, name, _), (r, e) in zip(gs, results) if e is None]
+    trace["companies"] = n
+    if not ok:
+        msg = friendly_db_error(results[0][1])
+        trace["error"] = msg[:200]
+        return f"Database error: {msg}", True
+    budget = max(MULTI_CHAR_BUDGET // n, 1500)
+    out = [f"ORGANISATION VIEW: the same query was run separately for each of the {n} companies below. Present the answer company by company (company name as heading); never mix companies."]
+    for (cid, name, _), (r, e) in zip(gs, results):
+        out.append(f"\n=== Company: {name} ===")
+        if e is not None:
+            out.append("Could not read this company's data right now.")
+        elif not r["rows"]:
+            out.append("No records for this company.")
+        else:
+            out.append(_compact_rows(r, budget))
+    trace["rows"] = sum(r["row_count"] for _, r in ok)
+    first = next((r for _, r in ok if r["rows"]), None)
+    trace["sample"] = json.dumps(first["rows"][:5], ensure_ascii=False, default=str)[:700] if first else "[]"
+    if len(ok) == len(results) and all(r["row_count"] == 1 and not r["truncated"] for _, r in ok) and len({tuple(r["columns"]) for _, r in ok}) == 1:
+        out.append("\n=== ALL COMPANIES TOTAL (computed by the system) ===")
+        out.append(_multi_total(ok[0][1]["columns"], [r["rows"][0] for _, r in ok]))
+        out.append("('-' = not a number, or a ratio/average that cannot be added up.)")
+    else:
+        out.append("\nNo combined total is provided for this result (it has several rows per company, or a company is missing). Add per-group sums across companies only if the user asks, and say they are your own sums.")
+    return "\n".join(out), False
+
+
 async def _exec_tool(p: Principal, name: str, args: dict, trace: dict, access: str = "", ag: "agents_mod.AgentDef | None" = None) -> tuple[str, bool]:
     s = get_settings()
     cat = _agent_catalog(p, ag)
@@ -168,13 +251,15 @@ async def _exec_tool(p: Principal, name: str, args: dict, trace: dict, access: s
             return appapi.describe([str(x) for x in (args.get("endpoints") or [])], ag.endpoints if ag else None), False
         if name == "app_api":
             key = str(args.get("endpoint", ""))
-            text, path = await appapi.call(key, args.get("params") or {}, access, ag.endpoints if ag else None, args.get("path_params") or {})
+            text, path = await appapi.call(key, args.get("params") or {}, access, ag.endpoints if ag else None, args.get("path_params") or {}, p.multi_company)
             trace["source"] = path
             trace["params"] = {k: str(v)[:60] for k, v in list((args.get("params") or {}).items())[:8]}
             trace["sample"] = text[:600]
             return text, False
+        if name == "run_sql" and p.multi_company:
+            return await _run_sql_multi(p, str(args.get("sql", "")), cat, trace, s)
         if name == "run_sql":
-            g = guard(str(args.get("sql", "")), cat, p.tenant_id, s.max_rows, p.tally_company_ids, p.tally_pages is not None)
+            g = guard(str(args.get("sql", "")), cat, p.tenant_id, s.max_rows, p.tally_company_ids, p.tally_pages is not None and not p.multi_company)
             trace["sql"] = g.original
             trace["tables"] = g.tables
             res = await run_read_only(g.sql, s.max_rows, s.statement_timeout_ms)

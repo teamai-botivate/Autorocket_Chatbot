@@ -127,6 +127,7 @@ async def meta(authorization: str | None = Header(default=None)):
     n = len(agents_mod.allowed_for(p))
     return {"model": get_settings().model, "role": p.role, "name": p.name, "tables": len(catalog_for(p).tables),
             "voice": voice_mod.enabled(), "max_upload_mb": get_settings().max_upload_mb, "access": access_summary(p, n),
+            "multi_company": p.multi_company, "companies": [nm for _, nm in p.companies],
             "company": await company_name(authorization[7:].strip(), p.tenant_id)}
 
 
@@ -193,6 +194,10 @@ async def chat(req: ChatReq, request: Request, authorization: str | None = Heade
     access = await access_token_for(p.user_id) or (authorization or "")[7:].strip()
     # the company's own AI key (OS Company Profile), Claude or OpenAI; else the server key (demo / Render); else a clear message
     tk = await tenantkey.resolve(p.tenant_id)
+    if tk is None and p.multi_company:  # "All Companies": the home company has no key -> the key of another company of the same organisation (ids from the verified token only)
+        for cid, _ in p.companies:
+            if cid != p.tenant_id and (tk := await tenantkey.resolve(cid)):
+                break
     if tk:
         llm, model = agent_mod.client_for(tk), (get_settings().openai_model if tk.provider == "openai" else get_settings().model)
     elif get_settings().anthropic_api_key:

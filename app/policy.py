@@ -79,7 +79,8 @@ class Principal:
     company: str = ""
     # Claims of the AutoRocket token (AI Boardroom hand-off). All optional; see auth.verify_token.
     agents: tuple[str, ...] | None = None  # None = the token puts no limit on which agents may be opened
-    multi_company: bool = False  # "All Companies" view: the token lists 2+ companies
+    multi_company: bool = False  # "All Companies" view: the token lists 2+ companies (and the home company is one of them)
+    companies: tuple[tuple[str, str], ...] = ()  # (id, name) of those companies, only from the verified token
     tally_pages: tuple[str, ...] | None = None  # None = no `tally` claim = no Tally access
     tally_company_ids: tuple[str, ...] | None = None  # None = every Tally company of the tenant
 
@@ -106,7 +107,9 @@ TIER_RULES = {
 
 def access_summary(p: Principal, n_agents: int) -> dict:
     return {"tier": p.tier, "tier_label": TIER_LABEL[p.tier], "rules": TIER_RULES[p.tier], "agents": n_agents,
-            "company": p.company, "scope": "Only this company's data. Other companies are never visible."}
+            "company": p.company, "multi_company": p.multi_company,
+            "scope": (f"All Companies view: this covers the organization's {len(p.companies)} companies. Each question is run company by company and shown separately; companies are never mixed."
+                      if p.multi_company else "Only this company's data. Other companies are never visible.")}
 
 
 def table_allowed(table: str, p: Principal) -> bool:

@@ -36,6 +36,16 @@ function normalizeUrl() { const u = workspaceUrl(location.pathname, location.sea
 const uid = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
 
 /* ---------- session ---------- */
+/* AutoRocket "All Companies" (organisation) view: /api/meta says multi_company + the company names. Absent fields = single company, as before. */
+function multiInfo(m) {
+  const names = Array.isArray(m && m.companies) ? m.companies.map((c) => String(c && typeof c === "object" ? (c.name || c.id || "") : c || "")).filter(Boolean) : [];
+  const count = names.length || Number(m && m.company_count) || 0;
+  return { multi: !!(m && m.multi_company), n: count, names, label: "All Companies" + (count ? " (" + count + ")" : ""), title: names.join(", ") };
+}
+function applyMulti() {
+  const mi = multiInfo(meta), pill = $("orgPill");
+  pill.hidden = !mi.multi; $("orgTag").textContent = mi.multi ? mi.label : ""; pill.title = mi.multi ? (mi.title ? "Companies: " + mi.title : "All companies of your organisation") : "";
+}
 function parseJwt(t) { try { return JSON.parse(decodeURIComponent(escape(atob(t.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))))); } catch (e) { return {}; } }
 /* Login from AutoRocket (like AI Boardroom): AutoRocket opens this page with ?token=<its JWT>. The token is kept for this tab only and removed from the address bar. */
 function handoffToken() {
@@ -67,7 +77,7 @@ async function boot() {
     $("gate").hidden = true; $("status").textContent = ""; const sb = $("subtitle"); if (sb.dataset.orig) sb.textContent = sb.dataset.orig;
     const m = await (await fetch("/api/meta", { headers: { Authorization: "Bearer " + token } })).json().catch(() => ({}));
     meta = m || {}; if (!company && m.company) company = m.company;
-    $("modelTag").textContent = "Backend ready"; $("who").textContent = (m.name || "") + (m.access ? " · " + m.access.tier_label : m.role ? " · " + String(m.role).toLowerCase() : "") + (company ? " · " + company : "");
+    $("modelTag").textContent = "Backend ready"; $("who").textContent = (m.name || "") + (m.access ? " · " + m.access.tier_label : m.role ? " · " + String(m.role).toLowerCase() : "") + (multiInfo(meta).multi ? " · " + multiInfo(meta).label : company ? " · " + company : ""); applyMulti();
     $("micBtn").hidden = !(m.voice && window.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
     const ag = await (await fetch("/api/agents", { headers: { Authorization: "Bearer " + token } })).json().catch(() => ({}));
     agents = ag.agents || [];
@@ -211,13 +221,15 @@ function renderWelcome(box) {
   const w = el("div", "welcome"); const ic = el("div", "agent-ico", a.icon); ic.style.background = a.color;
   w.append(ic, el("h2", null, a.name), el("p", null, (a.tagline ? a.tagline + ". " : "") + "Ask anything about your company's data. Answers come from your live AutoRocket records (read-only) and match the AutoRocket screens."));
   const s = el("div", "sugs"); (a.suggestions && a.suggestions.length ? a.suggestions : SUGGESTIONS).forEach((q) => { const b = el("button", null, q); b.type = "button"; b.onclick = () => { $("input").value = q; send(); }; s.append(b); });
-  w.append(s); box.append(w);
+  w.append(s); const mi = multiInfo(meta);
+  if (mi.multi) w.append(el("p", "multi-note", "Answers cover all " + (mi.n || "your") + " companies of your organisation, company by company, with a total where it makes sense. To see one company, pick it in AutoRocket's company switcher and open AI Chat again."));
+  box.append(w);
 }
 function renderConvs() {
   const box = $("convList"); box.textContent = ""; const q = $("search").value.trim().toLowerCase();
-  convs.filter((c) => (!agentKey || (c.agent || "super") === agentKey) && (!q || (c.title || "").toLowerCase().includes(q))).forEach((c) => {
+  convs.filter((c) => !q || (c.title || "").toLowerCase().includes(q) || ((agentOf(c.agent || "super") || {}).name || "").toLowerCase().includes(q)).forEach((c) => {
     const row = el("div", "conv" + (current && current.id === c.id ? " on" : "")), del = el("button", null, "🗑");
-    row.append(el("span", "t", c.title || "New chat")); del.title = "Delete";
+    const ag = agentOf(c.agent || "super") || { name: "Agent", icon: "💬", color: "#667085" }, ic = el("span", "cagent", ag.icon); ic.style.background = ag.color; ic.title = ag.name; const tx = el("div", "ctext"); tx.append(el("span", "t", c.title || "New chat"), el("span", "cl", ag.name)); row.append(ic, tx); del.title = "Delete";
     del.onclick = (e) => { e.stopPropagation(); if (!confirm("Delete this chat?")) return; convs = convs.filter((x) => x.id !== c.id); if (current && current.id === c.id) current = null; save(); renderConvs(); renderMessages(); };
     row.onclick = () => { if (busy) return; if (location.hash !== "#/agent/" + (c.agent || "super")) { pendingConv = c.id; location.hash = "#/agent/" + (c.agent || "super"); return; } current = c; $("chatTitle").textContent = (agentOf(agentKey) || {}).name || "Chat"; closeNav(); renderConvs(); renderMessages(); };
     row.append(del); box.append(row);
@@ -250,11 +262,11 @@ function route() {
   const m = /^#\/agent\/([a-z_]+)/.exec(location.hash);
   const a = m && agentOf(m[1]);
   if (!a) {
-    agentKey = null; current = null; $("home").hidden = false; $("workspace").hidden = true; $("chatsBox").hidden = true;
+    agentKey = null; current = null; $("home").hidden = false; $("workspace").hidden = true; $("chatsBox").hidden = false; $("newBtn").hidden = true; renderConvs();
     $("eyebrow").textContent = "Manufacturing AI Command Center"; $("chatTitle").textContent = "Choose an AutoRocket AI department advisor";
     $("subtitle").hidden = false; renderAgentNav(); closeNav(); return;
   }
-  agentKey = a.key; $("home").hidden = true; $("workspace").hidden = false; $("chatsBox").hidden = false; $("subtitle").hidden = true;
+  agentKey = a.key; $("home").hidden = true; $("workspace").hidden = false; $("chatsBox").hidden = false; $("newBtn").hidden = false; $("subtitle").hidden = true;
   $("eyebrow").textContent = "AI Agent Workspace"; $("chatTitle").textContent = a.name;
   current = pendingConv ? (convs.find((c) => c.id === pendingConv) || null) : null; pendingConv = null;
   renderAgentNav(); renderConvs(); renderMessages(); closeNav();
@@ -428,7 +440,7 @@ function openReport(idxs) {
   if (!body) { $("status").textContent = "Nothing to export yet."; return; }
   const title = "AutoRocket-" + a.name.replace(/\s+/g, "-") + "-" + new Date().toISOString().slice(0, 10);
   const css = "@page{size:A4;margin:16mm 14mm}*{box-sizing:border-box}body{font:13px/1.55 system-ui,Segoe UI,Roboto,Arial,sans-serif;color:#172033;margin:0}header{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid #4f39f6;padding-bottom:10px;margin-bottom:14px}.brand{font-size:20px;font-weight:800;letter-spacing:.5px;color:#4f39f6}.brand small{display:block;color:#667085;font-size:11px;font-weight:500;letter-spacing:0}.meta{font-size:11.5px;color:#475467;text-align:right}.meta b{color:#172033}section{margin:0 0 16px;break-inside:auto}.q{background:#ecebfe;border-radius:8px;padding:8px 12px;margin-bottom:8px}.q p{margin:2px 0 0}.a h3,.a h4,.a h5{margin:12px 0 4px}table{border-collapse:collapse;width:100%;margin:8px 0;font-size:12px;break-inside:avoid}th,td{border:1px solid #d0d5dd;padding:5px 8px;text-align:left;vertical-align:top}th{background:#f2f4f7}tr:nth-child(even) td{background:#fafafa}p{margin:6px 0}ul,ol{margin:6px 0;padding-left:20px}code,pre{background:#f2f4f7;border-radius:4px;font-size:11.5px}pre{padding:8px;white-space:pre-wrap}.kpis{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.kpi{border:1px solid #d0d5dd;border-radius:8px;padding:6px 10px;min-width:110px}.kpi .l{font-size:11px;color:#667085}.kpi .v{font-size:16px;font-weight:700}.kpi .d{font-size:11px;color:#475467}.ch img{max-width:100%;max-height:300px;margin:8px 0}footer{margin-top:18px;border-top:1px solid #d0d5dd;padding-top:8px;font-size:10.5px;color:#667085}";
-  const html = "<!doctype html><html><head><meta charset='utf-8'><title>" + esc(title) + "</title><style>" + css + "</style></head><body><header><div class='brand'>AUTOROCKET AI<small>" + esc(a.name) + " · Report</small></div><div class='meta'><div><b>" + esc(company || "Company") + "</b></div><div>Prepared for " + esc(c.name || "user") + (meta.access ? " (" + esc(meta.access.tier_label) + ")" : "") + "</div><div>" + esc(now) + " IST</div></div></header>" + body + "<footer>Generated by AutoRocket AI from live AutoRocket data (read-only). Figures are as of the time above; verify important numbers on the AutoRocket screens named in each answer.</footer></body></html>";
+  const html = "<!doctype html><html><head><meta charset='utf-8'><title>" + esc(title) + "</title><style>" + css + "</style></head><body><header><div class='brand'>AUTOROCKET AI<small>" + esc(a.name) + " · Report</small></div><div class='meta'><div><b>" + esc(multiInfo(meta).multi ? multiInfo(meta).label : (company || "Company")) + "</b></div>" + (multiInfo(meta).multi && multiInfo(meta).names.length ? "<div><small>" + esc(multiInfo(meta).names.join(", ")) + "</small></div>" : "") + "<div>Prepared for " + esc(c.name || "user") + (meta.access ? " (" + esc(meta.access.tier_label) + ")" : "") + "</div><div>" + esc(now) + " IST</div></div></header>" + body + "<footer>Generated by AutoRocket AI from live AutoRocket data (read-only). Figures are as of the time above; verify important numbers on the AutoRocket screens named in each answer.</footer></body></html>";
   const w = window.open("", "_blank");
   if (!w) { $("status").textContent = "Please allow pop-ups for this site to download the PDF."; return; }
   w.document.open(); w.document.write(html); w.document.close();
@@ -438,7 +450,9 @@ function openReport(idxs) {
 function showAccess() {
   const a = meta.access; if (!a) return; const b = $("accBody"); b.textContent = "";
   const tier = el("div"); tier.append(el("span", "tier", a.tier_label)); b.append(tier);
-  b.append(el("p", null, "Company: " + (company || a.company || "this company") + ". " + a.scope));
+  const mi = multiInfo(meta);
+  if (mi.multi) { b.append(el("p", null, mi.label + ": answers cover every company of your organisation, one by one.")); if (mi.names.length) { const cl = el("ul"); mi.names.forEach((n) => cl.append(el("li", null, n))); b.append(cl); } }
+  else b.append(el("p", null, "Company: " + (company || a.company || "this company") + ". " + a.scope));
   const ul = el("ul"); a.rules.forEach((r) => ul.append(el("li", null, r))); b.append(ul);
   b.append(el("p", null, a.agents + " agent" + (a.agents === 1 ? "" : "s") + " available to you. This assistant is read-only: it never changes or deletes anything."));
   $("accessBox").hidden = false;
@@ -450,7 +464,7 @@ function signOutLocal() {
   if (abortCtl) { try { abortCtl.abort(); } catch (e) { /* ignore */ } }
   try { sessionStorage.removeItem(TOKENKEY); sessionStorage.removeItem(KEYSTORE); } catch (e) { /* ignore */ }
   token = ""; company = ""; meta = {}; convs = []; current = null; agents = []; agentKey = null; pending = []; loadedFor = null; busy = false;
-  $("who").textContent = ""; $("modelTag").textContent = "Signed out"; setBusy(false); renderChips();
+  $("who").textContent = ""; $("orgPill").hidden = true; $("modelTag").textContent = "Signed out"; setBusy(false); renderChips();
   renderAgentNav(); renderHome(); route();
   const sub = $("subtitle"); if (!sub.dataset.orig) sub.dataset.orig = sub.textContent;
   sub.textContent = "You have been signed out. Open AI Chat again from AutoRocket."; sub.hidden = false;
