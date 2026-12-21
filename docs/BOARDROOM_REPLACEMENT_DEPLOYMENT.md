@@ -1,7 +1,7 @@
 # AI Boardroom ki jagah AutoRocket Chatbot: kya kiya aur kaise deploy karte hain
 
 Written for: Prabhat aur Shivam (jo deploy, rollback aur support sambhalte hain).
-Last updated: 2026-12-21. Ye file chatbot repo aur `Autorocket_AI` repo, dono mein `docs/BOARDROOM_REPLACEMENT_DEPLOYMENT.md` pe hai. Kuch badle to dono jagah update karo.
+Last updated: 2026-12-21 (second deploy, commit `01b7a67`). Ye file chatbot repo aur `Autorocket_AI` repo, dono mein `docs/BOARDROOM_REPLACEMENT_DEPLOYMENT.md` pe hai. Kuch badle to dono jagah update karo.
 
 ---
 
@@ -10,13 +10,13 @@ Last updated: 2026-12-21. Ye file chatbot repo aur `Autorocket_AI` repo, dono me
 | Cheez | Haal |
 |---|---|
 | Production domain | `https://ai-boardroom.autorocket.in` (Hostinger VPS) |
-| Ab wahan kya chal raha hai | **AutoRocket Chatbot** (Boardroom ki jagah), deploy 2026-12-21, commit `92f54dd` |
+| Ab wahan kya chal raha hai | **AutoRocket Chatbot** (Boardroom ki jagah). Pehla deploy `92f54dd`, doosra (All Companies + chat list) **`01b7a67`**, dono 2026-12-21. |
 | Purana Boardroom | git history mein safe, tag `boardroom-last-good` (commit `991325d`). Server pe deploy se pehle `cfc2cce` chal raha tha (code wahi, bas ek `prisma/schema.prisma` ka commit kam). |
 | AutoRocket OS (frontend, backend) | **Koi change nahi.** Wahi token, wahi iframe, wahi permissions. |
 | Chatbot ka source repo | `github.com/teamai-botivate/Autorocket_Chatbot` (branch `feature/boardroom-replacement` abhi latest; `main` mein PR #1 aur #2 merge hain) |
 | Production repo | `github.com/teamai-botivate/Autorocket_AI` (`main` = chatbot ka code) |
 | Test/staging | Render service `autorocket-chatbot` (`https://autorocket-chatbot.onrender.com`) |
-| Known issue (2026-12-21) | `Botivate Services LLP` ki Company Profile wali AI key provider ne reject ki, to chat "Your company's AI key was rejected" deta hai. Key theek karni hai (sec 9). |
+| Known issue | Pehle deploy ke waqt `Botivate Services LLP` ki Company Profile wali key reject ho rahi thi. Doosre deploy tak key theek ho gayi, asli chat chal raha hai (HR agent: "25 active employees", 3.4 s). Kisi aur company ki key reject ho to sec 7 ki pehli row. |
 
 ---
 
@@ -42,11 +42,12 @@ Last updated: 2026-12-21. Ye file chatbot repo aur `Autorocket_AI` repo, dono me
 13. Chats browser mein, **har user ki alag**. Parent se `autorocket:logout` message aaye to sign out.
 14. **Company-wise AI key** (Boardroom jaisa): `Tenant.openaiApiKey` (OS ke Company Profile mein admin daalta hai). `sk-ant-` = Claude, baaki = OpenAI (gpt-4o, env `OPENAI_MODEL`). Chatbot key kabhi save nahi karta (DB sirf read-only SELECT), kabhi log/browser mein nahi bhejta. Company ki key na ho aur server pe `ANTHROPIC_API_KEY` ho to wahi (demo/Render), warna saaf message.
 15. Default port ab 8000 (Boardroom ke compose se match).
-16. **Abhi chal raha hai (deploy nahi hua):** "All Companies" support, Boardroom jaisa. Har company ke liye alag query, jawab company-wise heading ke saath, system se nikla grand total, screen API ke liye `X-Org-View-Mode: all`, home company ki key na ho to organisation ki doosri company ki key, UI mein "All Companies (N)" badge. Jab tak ye deploy nahi hota, "All Companies" mode mein chatbot sirf home company ka data dikhata hai.
+16. **"All Companies" support (deployed, `01b7a67`)**, Boardroom jaisa: har company ke liye alag query (concurrency 4, kabhi cross-company nahi), jawab company-wise heading ke saath, system se nikla grand total (jab har company ne ek hi row di ho), screen API ke liye `X-Org-View-Mode: all`, home company ki key na ho to organisation ki doosri company ki key, Accountant "ek company chuno" (409), UI mein "All Companies (N)" badge, notice aur PDF header. **Asli multi-company token se live check abhi baaki hai** (tests fake DB/mock se hain).
+16b. **Chat list (deployed):** har agent ki chats list mein dikhti hain, har chat pe agent ka icon aur naam; doosre agent ki chat pe click karne par wo agent khul jata hai; home screen pe bhi list dikhti hai; search agent ke naam se bhi.
 
 **Production mein replace**
 17. `Autorocket_AI` mein branch `replace-with-chatbot` (commit `92f54dd`): `backend/` aur `frontend/` hata, chatbot ka `app/ static/ prompts/ data/ Dockerfile requirements.txt` aaya. `docker-compose.yml` aur `deploy/` waise hi. Purane `CLAUDE.md` aur `README.md` `legacy_boardroom/` mein. `main` mein fast-forward merge, push, phir `deploy boardroom`.
-18. Deploy ke baad smoke test (sec 6): health, `/workspace/cfo`, framing header, `/api/meta` (role = Organization owner, 9 agents), voice on. Sirf asli chat fail hua (company ki key reject).
+18. Smoke test (sec 4.4) dono deploys pe: health, framing header, `/api/meta` (Organization owner, 9 agents, voice on). Pehle deploy pe asli chat company ki key reject hone se fail hua; doosre deploy pe asli chat pass (HR sawal, source ke saath jawab).
 
 **Jo Boardroom mein tha par chatbot mein abhi nahi**
 - Report builder (alag charts + CSV/Excel download), flow charts (Implementer sirf numbered steps deta hai), purani Boardroom chats (alag storage; delete nahi hui, bas dikhti nahi), voice live typing (ab record-phir-text, 3 se 6 second).
@@ -99,6 +100,8 @@ git add -A && git commit -m "Sync chatbot <commit>"
 git push -u origin sync-chatbot-<date>
 ```
 Ye files chatbot se **overwrite nahi karni**: `docker-compose.yml`, `deploy/`. (Chatbot repo mein ye hain hi nahi, to archive inhe nahi chhuta.)
+
+Rollback tags: `boardroom-last-good` (`991325d`, purana Boardroom) aur `last-good-2026-12-21-1` (`1f5b1b1`, pehla chatbot deploy + doc). Doosre deploy (`01b7a67`) se wapas jaane ke liye `git revert 01b7a67`.
 
 Pehli baar jo hua tha (reference): `git mv CLAUDE.md README.md legacy_boardroom/`, `git rm -r backend frontend .python-version`, phir upar wala archive step.
 
@@ -196,8 +199,8 @@ Render (staging) mein ye teeno `DEMO_*` rehte hain (demo login ke liye) aur `ANT
 ---
 
 ## 9. Aage ke kaam (priority se)
-1. Botivate Company Profile ki AI key theek karo (sec 7 ki pehli row).
-2. "All Companies" support deploy (branch pe ban raha hai, test ke baad).
+1. ~~Botivate ki AI key~~ (ho gaya).
+2. **"All Companies" ka live check:** OS mein org owner se "All Companies" chuno, chatbot kholo, ek sawal poocho (company-wise jawab + total dikhna chahiye), aur Accountant se "ek company chuno" message.
 3. `JWT_SECRET` rotation aur baaki secrets.
 4. Nginx `client_max_body_size 70m;` (badi attachments ke liye).
 5. DB read-only role.
