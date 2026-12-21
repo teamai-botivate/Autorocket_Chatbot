@@ -8,6 +8,7 @@ import re
 from dataclasses import dataclass
 
 ADMIN_ROLES = {"SUPERADMIN", "ADMIN", "COMPANY"}
+ORG_OWNER_ROLES = {"SUPERADMIN", "COMPANY"}  # the organization's owner level; ADMIN is a company admin; everything else is a user
 
 # Never readable by anyone through the chatbot: credentials, tokens, platform/billing/partner internals,
 # connector agents (hold secrets), media/upload bookkeeping.
@@ -80,6 +81,27 @@ class Principal:
     @property
     def is_admin(self) -> bool:
         return self.role.upper() in ADMIN_ROLES
+
+    @property
+    def tier(self) -> str:
+        r = self.role.upper()
+        return "organization" if r in ORG_OWNER_ROLES else "admin" if r in ADMIN_ROLES else "user"
+
+
+TIER_LABEL = {"organization": "Organization owner", "admin": "Admin", "user": "User"}
+TIER_RULES = {
+    "organization": ["Sees every module of this organization (one company at a time)", "All 8 agents including AI CFO and AI Accountant",
+                     "Salary, payroll, bank and Tally books", "Can see the SQL behind an answer"],
+    "admin": ["Sees every module of this company", "All 8 agents including AI CFO and AI Accountant",
+              "Salary, payroll and finance data", "Can see the SQL behind an answer (the Accountant's own SQL is for the organization owner)"],
+    "user": ["Sees the modules the AutoRocket screens allow for this login", "AI CFO and AI Accountant are not available",
+             "Salary, payroll, bank, Tally and audit data are blocked", "The SQL behind an answer is not shown"],
+}
+
+
+def access_summary(p: Principal, n_agents: int) -> dict:
+    return {"tier": p.tier, "tier_label": TIER_LABEL[p.tier], "rules": TIER_RULES[p.tier], "agents": n_agents,
+            "company": p.company, "scope": "Only this company's data. Other companies are never visible."}
 
 
 def table_allowed(table: str, p: Principal) -> bool:

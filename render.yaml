@@ -21,3 +21,6 @@ services:
       # DEMO_ACCESS_KEY: leave UNSET for an open demo (no key prompt). Set it to require a key.
       - key: CLAUDE_MODEL
         value: claude-sonnet-5-5
+      # Voice input (speech-to-text). Leave unset to hide the microphone. Set it in the Render dashboard, never in git.
+      - key: ASSEMBLYAI_API_KEY
+        sync: false

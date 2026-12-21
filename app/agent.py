@@ -15,6 +15,7 @@ from anthropic import AsyncAnthropic
 
 from . import agents as agents_mod
 from . import appapi
+from . import attach as attach_mod
 from .config import ROOT, get_settings
 from .db import run_read_only
 from .guard import GuardError, guard
@@ -107,7 +108,7 @@ def system_blocks(p: Principal, ag: "agents_mod.AgentDef | None" = None, with_sc
     company = p.company or "the user's company"
     dynamic = (
         f"Today is {now:%A, %d %B %Y}, {now:%H:%M} India time (IST). "
-        f"Signed-in user: {p.name or 'user'} (role: {p.role.lower()}). Company: {company}."
+        f"Signed-in user: {p.name or 'user'} (role: {p.role.lower()}, access level: {p.tier}). Company: {company}."
     )
     return [{"type": "text", "text": static, "cache_control": {"type": "ephemeral"}}, {"type": "text", "text": dynamic}]
 
@@ -225,12 +226,22 @@ def _memory_digest(traces: list[dict]) -> str:
     return "\n".join(parts)[:2800]
 
 
-async def run_turn(p: Principal, history: list[dict], message: str, access_token: str = "", agent_key: str = "super") -> AsyncIterator[dict]:
+async def run_turn(p: Principal, history: list[dict], message: str, access_token: str = "", agent_key: str = "super", attachments: "list[dict] | None" = None) -> AsyncIterator[dict]:
     """Yields events: text, tool_start, tool_end, done, error."""
     s = get_settings()
     t0 = time.perf_counter()
     msgs = _history_to_messages(history)
-    if msgs and msgs[-1]["role"] == "user":
+    if attachments:  # files of THIS question only (never kept); the model gets them as untrusted data
+        try:
+            blocks, fnames = attach_mod.to_blocks(attachments, message)
+        except attach_mod.AttachError as e:
+            yield {"type": "error", "message": str(e)}
+            return
+        if msgs and msgs[-1]["role"] == "user":
+            prev = msgs.pop()["content"]
+            blocks.insert(0, {"type": "text", "text": prev})
+        msgs.append({"role": "user", "content": blocks})
+    elif msgs and msgs[-1]["role"] == "user":
         msgs[-1]["content"] += "\n\n" + message
     else:
         msgs.append({"role": "user", "content": message})

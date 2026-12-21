@@ -29,6 +29,9 @@ class Settings:
     rate_limit_per_min: int
     cors_origin: str
     max_tokens: int
+    assemblyai_api_key: str
+    assemblyai_models: str
+    max_upload_mb: int
 
 
 @lru_cache
@@ -48,4 +51,7 @@ def get_settings() -> Settings:
         rate_limit_per_min=int(_e("RATE_LIMIT_PER_MIN", "20")),
         cors_origin=_e("CORS_ORIGIN"),
         max_tokens=int(_e("MAX_TOKENS", "6000")),
+        assemblyai_api_key=_e("ASSEMBLYAI_API_KEY"),
+        assemblyai_models=_e("ASSEMBLYAI_SPEECH_MODELS", "universal-3-pro,universal-2"),
+        max_upload_mb=int(_e("MAX_UPLOAD_MB", "5")),
     )
