@@ -327,7 +327,7 @@ async function stream(text, history, files) {
   try {
     const res = await fetch("/api/chat", { method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: JSON.stringify({ message: text, history, company, agent: current.agent || agentKey, attachments: (files || []).map((f) => ({ name: f.name, mime: f.mime, data: f.data })) }), signal: abortCtl.signal });
     if (res.status === 401) { token = ""; await boot(); throw new Error("Session expired. Please send again."); }
-    if (!res.ok) { let m = "Request failed (" + res.status + ")"; try { const j = await res.json(); m = j.detail || j.message || m; } catch (e) { /* none */ } throw new Error(m); }
+    if (res.status === 413) throw new Error("The server did not accept a request this large. Attach a smaller file (the admin can raise the server upload limit)."); if (!res.ok) { let m = "Request failed (" + res.status + ")"; try { const j = await res.json(); m = j.detail || j.message || m; } catch (e) { /* none */ } throw new Error(m); }
     const rd = res.body.getReader(), dec = new TextDecoder(); let buf = "";
     for (;;) {
       const { value, done } = await rd.read(); if (done) break;
@@ -365,11 +365,11 @@ function readFile(f) {
   return new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = () => no(new Error("Could not read " + f.name)); r.readAsDataURL(f); });
 }
 async function addFiles(list) {
-  const max = (meta.max_upload_mb || 5) * 1024 * 1024; $("status").textContent = "";
+  const max = (meta.max_upload_mb || 50) * 1024 * 1024; $("status").textContent = "";
   for (const f of Array.from(list || [])) {
     if (pending.length >= 4) { $("status").textContent = "You can attach up to 4 files."; break; }
     if (!ALLOWED_EXT.test(f.name)) { $("status").textContent = f.name + ": unsupported file type. Use PDF, image, Excel, CSV or text."; continue; }
-    if (f.size > max) { $("status").textContent = f.name + ": too large (limit " + (meta.max_upload_mb || 5) + " MB)."; continue; }
+    if (f.size > max) { $("status").textContent = f.name + ": too large (limit " + (meta.max_upload_mb || 50) + " MB)."; continue; }
     try { pending.push({ name: f.name, mime: f.type || "", data: await readFile(f) }); } catch (e) { $("status").textContent = e.message; }
   }
   renderChips();

@@ -91,7 +91,7 @@ Order: cfo, coo, sales, purchase, hr, strategy, accountant, super. An agent only
 
 - **Streaming UI:** stage text types in, holds, fades, next stage (from `tool_start`), then the answer streams word by word; no empty bubble; `prefers-reduced-motion` respected. Safe markdown renderer (tables, lists, code), ```kpi and ```chart blocks (Chart.js).
 - **Voice:** mic records a clip (MediaRecorder), `POST /api/transcribe` raw audio -> AssemblyAI (language detection, key terms) -> text in the input box. Not live-streaming (about 3-6 s). Hidden unless `ASSEMBLYAI_API_KEY` is set. 12 requests/min/user; audio and text are never stored or logged.
-- **Attachments:** up to 4 files per question, `MAX_UPLOAD_MB` each (default 5): PDF, PNG/JPG/GIF/WebP, xlsx, csv/tsv/txt/md/json. Sent only with that question; never stored.
+- **Attachments:** up to 4 files per question, **50 MB hardcoded** (per file and together; not an env var). The AI itself accepts PDFs+images only up to ~24 MB together and one image up to 5 MB (clear error otherwise); spreadsheets/CSV/text are read as text (cut at 60k characters). A real 50 MB upload also needs the Nginx `client_max_body_size 70m;` on the server (Nginx default is 1 MB and rejects with 413 before the app sees the request): PDF, PNG/JPG/GIF/WebP, xlsx, csv/tsv/txt/md/json. Sent only with that question; never stored.
 - **PDF report:** "PDF report" under each answer and "Chat PDF" for the whole chat. Builds a clean A4 report (company, user, tier, IST time, tables, KPI cards, chart images) in a print window; the user picks **Save as PDF**. Works for any language.
 - **Access panel:** click the name in the sidebar to see organization/admin/user rules.
 - **Chats** live in the browser (`localStorage`, up to 40 chats); the server keeps nothing.
@@ -107,7 +107,6 @@ Order: cfo, coo, sales, purchase, hr, strategy, accountant, super. An agent only
 | `AUTOROCKET_API_URL` | `https://autobackend.autorocket.in/api` |
 | `DEMO_MOBILE`, `DEMO_PASSWORD`, `DEMO_ACCESS_KEY` | demo sign-in; access key optional; unset in production |
 | `ASSEMBLYAI_API_KEY`, `ASSEMBLYAI_SPEECH_MODELS` | voice (key empty = mic hidden) |
-| `MAX_UPLOAD_MB` | attachment size per file |
 | `MAX_TOOL_STEPS`, `MAX_ROWS`, `STATEMENT_TIMEOUT_MS`, `MAX_TOKENS`, `RATE_LIMIT_PER_MIN`, `CORS_ORIGIN` | tuning |
 | `PORT` | listen port (Render injects it; Dockerfile default 10000) |
 

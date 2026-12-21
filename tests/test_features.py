@@ -138,10 +138,16 @@ def test_attach_rejects_bad_files(f, msg):
 
 
 def test_attach_size_and_count_limits(monkeypatch):
-    monkeypatch.setenv("MAX_UPLOAD_MB", "1")
-    get_settings.cache_clear()
+    big = {"name": "big.txt", "mime": "text/plain", "data": b64(b"a" * (51 * 1024 * 1024))}
     with pytest.raises(attach.AttachError):
-        attach.to_blocks([{"name": "big.txt", "mime": "text/plain", "data": b64(b"a" * (1024 * 1024 + 1))}], "q")
+        attach.to_blocks([big], "q")  # over the hardcoded 50 MB
+    blocks, _ = attach.to_blocks([{"name": "ok.txt", "mime": "text/plain", "data": b64(b"a" * (20 * 1024 * 1024))}], "q")
+    assert "file cut here" in blocks[0]["text"]  # 20 MB is accepted, read as text and cut
+    with pytest.raises(attach.AttachError):  # one image above 5 MB is refused with a clear message
+        attach.to_blocks([{"name": "i.png", "mime": "image/png", "data": b64(b"\x89PNG" + b"0" * (6 * 1024 * 1024))}], "q")
+    with pytest.raises(attach.AttachError):  # PDFs together above ~24 MB
+        pdf = {"name": "a.pdf", "mime": "application/pdf", "data": b64(b"%PDF" + b"0" * (13 * 1024 * 1024))}
+        attach.to_blocks([pdf, dict(pdf, name="b.pdf")], "q")
     ok = {"name": "a.txt", "mime": "text/plain", "data": b64(b"hi")}
     with pytest.raises(attach.AttachError):
         attach.to_blocks([ok] * 5, "q")
@@ -187,7 +193,7 @@ def test_meta_reports_access_and_voice():
 
     c = TestClient(app)
     j = c.get("/api/meta", headers={"Authorization": "Bearer " + token("USER")}).json()
-    assert j["access"]["tier"] == "user" and j["voice"] is True and j["max_upload_mb"] == 5 and j["access"]["agents"] == 6
+    assert j["access"]["tier"] == "user" and j["voice"] is True and j["max_upload_mb"] == 50 and j["access"]["agents"] == 6
     j = c.get("/api/meta", headers={"Authorization": "Bearer " + token("ADMIN")}).json()
     assert j["access"]["tier"] == "admin" and j["access"]["agents"] == 8
     r = c.get("/api/meta", headers={"Authorization": "Bearer " + token("USER")})

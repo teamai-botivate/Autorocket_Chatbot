@@ -54,6 +54,6 @@ def get_settings() -> Settings:
         max_tokens=int(_e("MAX_TOKENS", "6000")),
         assemblyai_api_key=_e("ASSEMBLYAI_API_KEY"),
         assemblyai_models=_e("ASSEMBLYAI_SPEECH_MODELS", "universal-3-pro,universal-2"),
-        max_upload_mb=int(_e("MAX_UPLOAD_MB", "5")),
+        max_upload_mb=50,  # hardcoded: 50 MB per message
         frame_ancestors=_e("FRAME_ANCESTORS"),
     )

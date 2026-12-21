@@ -16,7 +16,7 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from . import agents as agents_mod
 from .agent import run_turn
@@ -157,7 +157,7 @@ class ChatMsg(BaseModel):
 class Attachment(BaseModel):
     name: str = Field(max_length=120)
     mime: str = Field(default="", max_length=100)
-    data: str = Field(max_length=8_000_000)  # base64
+    data: str = Field(max_length=70_000_000)  # base64 of up to 50 MB
 
 
 class ChatReq(BaseModel):
@@ -166,6 +166,12 @@ class ChatReq(BaseModel):
     company: str = Field(default="", max_length=120)
     agent: str = Field(default="super", max_length=40)
     attachments: list[Attachment] = Field(default_factory=list, max_length=4)
+
+    @model_validator(mode="after")
+    def _attachments_total(self):  # all files together stay within 50 MB (base64 is ~4/3 of the bytes)
+        if sum(len(a.data) for a in self.attachments) > 70_000_000:
+            raise ValueError("The files together are too large (limit 50 MB).")
+        return self
 
 
 @app.post("/api/chat")

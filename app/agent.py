@@ -233,7 +233,7 @@ async def run_turn(p: Principal, history: list[dict], message: str, access_token
     msgs = _history_to_messages(history)
     if attachments:  # files of THIS question only (never kept); the model gets them as untrusted data
         try:
-            blocks, fnames = attach_mod.to_blocks(attachments, message)
+            blocks, fnames = await asyncio.to_thread(attach_mod.to_blocks, attachments, message)
         except attach_mod.AttachError as e:
             yield {"type": "error", "message": str(e)}
             return
