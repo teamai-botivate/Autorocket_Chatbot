@@ -47,7 +47,19 @@ def _q(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
-def _scoped_select(t: Table, cat: Catalog, tenant_id: str) -> str:
+def _tally_company_filter(t: Table, ids: "tuple[str, ...]") -> str:
+    """Extra WHERE for a user who may open only some Tally companies. A Tally table that cannot be tied to a company is refused."""
+    if t.name == "TallyCompany":
+        col = "id"
+    elif "companyId" in t.all_col_names:
+        col = "companyId"
+    else:
+        raise GuardError(f'Table "{t.name}" cannot be limited to your Tally companies, so it is not available to you.')
+    lst = ", ".join("'" + i + "'" for i in ids) or "NULL"
+    return f" AND {_q(col)} IN ({lst})"
+
+
+def _scoped_select(t: Table, cat: Catalog, tenant_id: str, tally_ids: "tuple[str, ...] | None" = None) -> str:
     cols = ", ".join(_q(c.name) for c in t.cols)
     lit = "'" + tenant_id + "'"
     if t.scope == "tenant":
@@ -61,6 +73,8 @@ def _scoped_select(t: Table, cat: Catalog, tenant_id: str) -> str:
         where = f"{_q(fk)} IN (SELECT {_q(ref)} FROM {_q(parent_name)} WHERE {pw})"
     if t.soft_delete:
         where += f" AND {_q(t.soft_delete)} IS NULL"
+    if tally_ids is not None and t.name.startswith("Tally"):
+        where += _tally_company_filter(t, tally_ids)
     return f"SELECT {cols} FROM {_q(t.name)} WHERE {where}"
 
 
@@ -74,9 +88,14 @@ def _func_name(f: exp.Expression) -> str:
     return n.removeprefix("exploding_")
 
 
-def guard(sql: str, cat: Catalog, tenant_id: str, max_rows: int) -> Guarded:
+def guard(sql: str, cat: Catalog, tenant_id: str, max_rows: int, tally_company_ids: "tuple[str, ...] | None" = None, tally_ok: bool = True) -> Guarded:
+    """`tally_ok=False`: the login has no Tally access (no `tally` claim) so any Tally* table is refused.
+    `tally_company_ids`: the Tally companies this login may open (None = all); Tally tables are then limited to them (fail closed)."""
     if not TENANT_RE.match(tenant_id or ""):
         raise GuardError("Invalid session.")
+    for cid in tally_company_ids or ():
+        if not TENANT_RE.match(cid or ""):
+            raise GuardError("Invalid Tally company access.")
     original = (sql or "").strip().rstrip(";").strip()
     if not original:
         raise GuardError("Empty SQL.")
@@ -136,11 +155,13 @@ def guard(sql: str, cat: Catalog, tenant_id: str, max_rows: int) -> Guarded:
             raise GuardError(f'Table "{t.name}" is unknown or not accessible. Use search_schema to find the right table.')
         refs.append((t, info))
     used = sorted({i.name for _, i in refs})
+    if not tally_ok and any(n.startswith("Tally") for n in used):
+        raise GuardError("Tally data is not available for your login.")
 
     # replace every real table by its tenant-scoped, column-restricted sub-select
     for node, info in refs:
         alias = node.alias or info.name
-        sub = sqlglot.parse_one(_scoped_select(info, cat, tenant_id), read="postgres")
+        sub = sqlglot.parse_one(_scoped_select(info, cat, tenant_id, tally_company_ids), read="postgres")
         node.replace(exp.Subquery(this=sub, alias=exp.TableAlias(this=exp.to_identifier(alias, quoted=True))))
 
     # row cap

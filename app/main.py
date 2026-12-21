@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import logging
+import re
 import sys
 import time
 from collections import defaultdict, deque
@@ -12,7 +14,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -48,14 +50,23 @@ if _s.cors_origin:
     app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in _s.cors_origin.split(",") if o.strip()], allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type", "x-access-key"])
 
 
+_ORIGIN_RE = re.compile(r"^https?://[A-Za-z0-9.-]+(:\d+)?$")
+
+
+def _frame_ancestors() -> str:
+    """'self' plus the AutoRocket OS origins from FRAME_ANCESTORS (comma separated; anything that is not a plain origin is ignored)."""
+    extra = [o.strip().rstrip("/") for o in get_settings().frame_ancestors.split(",")]
+    return " ".join(["'self'", *dict.fromkeys(o for o in extra if _ORIGIN_RE.match(o))])
+
+
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
     resp = await call_next(request)
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["Referrer-Policy"] = "no-referrer"
     resp.headers["Permissions-Policy"] = "microphone=(self), camera=(), geolocation=()"
-    resp.headers["X-Frame-Options"] = "SAMEORIGIN"
-    resp.headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'self'"
+    # AutoRocket OS opens this page in an iframe (like AI Boardroom): framing is limited by CSP frame-ancestors, not X-Frame-Options
+    resp.headers["Content-Security-Policy"] = f"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors {_frame_ancestors()}"
     return resp
 
 
@@ -162,11 +173,13 @@ async def chat(req: ChatReq, request: Request, authorization: str | None = Heade
     p = _principal(authorization)
     _limit("chat:" + p.user_id, get_settings().rate_limit_per_min)
     company = "".join(ch for ch in req.company if ch.isprintable() and ch not in "\r\n").strip()[:80]
-    p = Principal(p.user_id, p.tenant_id, p.role, p.name, company)  # display-only label
+    p = dataclasses.replace(p, company=company)  # display-only label; keeps the token's claims
 
     if agents_mod.get_agent(req.agent) and not agents_mod.can_use(p, req.agent):
         raise HTTPException(403, "This assistant is not available for your role.")
     # demo login: the server's own AutoRocket session; login from AutoRocket (handoff): the user's own token, so the screen APIs apply HIS permissions
+    if req.agent == "accountant" and p.multi_company:
+        raise HTTPException(409, "The AI Accountant works on one company at a time. Select a single company in AutoRocket and open it again.")
     access = await access_token_for(p.user_id) or (authorization or "")[7:].strip()
 
     async def gen():
@@ -183,6 +196,13 @@ async def chat(req: ChatReq, request: Request, authorization: str | None = Heade
             await agen.aclose()
 
     return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.get("/workspace")
+@app.get("/workspace/{agent_key}")
+async def workspace(agent_key: str = ""):
+    """AutoRocket OS opens /workspace/<agent>?token=... (same URL shape as AI Boardroom); the page picks the agent itself."""
+    return FileResponse(Path(ROOT) / "static" / "index.html", headers={"Cache-Control": "no-store"})
 
 
 app.mount("/", StaticFiles(directory=str(Path(ROOT) / "static"), html=True), name="static")

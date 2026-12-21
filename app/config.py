@@ -32,6 +32,7 @@ class Settings:
     assemblyai_api_key: str
     assemblyai_models: str
     max_upload_mb: int
+    frame_ancestors: str
 
 
 @lru_cache
@@ -54,4 +55,5 @@ def get_settings() -> Settings:
         assemblyai_api_key=_e("ASSEMBLYAI_API_KEY"),
         assemblyai_models=_e("ASSEMBLYAI_SPEECH_MODELS", "universal-3-pro,universal-2"),
         max_upload_mb=int(_e("MAX_UPLOAD_MB", "5")),
+        frame_ancestors=_e("FRAME_ANCESTORS"),
     )

@@ -14,13 +14,25 @@ const SUGGESTIONS = [
 let meta = {}, pending = [], rec = null, token = "", company = "", convs = [], current = null, busy = false, abortCtl = null, charts = [], agents = [], agentKey = null;
 
 /* ---------- storage ---------- */
-function load() { try { convs = JSON.parse(localStorage.getItem(STORE) || "[]"); } catch (e) { convs = []; } }
+/* Chats are kept per signed-in user (key = STORE + ":" + userId), so two people on one computer never see each other's chats.
+   The old un-suffixed key is never read. Without a user id in the token nothing is persisted. */
+let loadedFor = null;
+function storeKey() { const c = claims(), u = c.userId || c.sub; return u ? STORE + ":" + u : ""; }
+function load() { const k = storeKey(); loadedFor = k; if (!k) { convs = []; return; } try { convs = JSON.parse(localStorage.getItem(k) || "[]"); } catch (e) { convs = []; } }
 function save() {
+  const k = storeKey(); if (!k || k !== loadedFor) return;
   try {
     convs.sort((a, b) => b.ts - a.ts); convs = convs.slice(0, 40);
-    localStorage.setItem(STORE, JSON.stringify(convs.map((c) => ({ ...c, messages: c.messages.slice(-60) }))));
+    localStorage.setItem(k, JSON.stringify(convs.map((c) => ({ ...c, messages: c.messages.slice(-60) }))));
   } catch (e) { /* storage full or blocked */ }
 }
+/* AutoRocket opens https://<domain>/workspace/<agent>?token=<JWT> (like AI Boardroom): turn it into the page's own route "/#/agent/<agent>", keeping ?token for handoffToken(). */
+function workspaceUrl(pathname, search, hash) {
+  const m = /^\/workspace\/([a-z_]+)\/?$/.exec(pathname || "");
+  if (!m) return null;
+  return "/" + (search || "") + (hash && hash !== "#" ? hash : "#/agent/" + m[1]);
+}
+function normalizeUrl() { const u = workspaceUrl(location.pathname, location.search, location.hash); if (u) history.replaceState(null, "", u); }
 const uid = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
 
 /* ---------- session ---------- */
@@ -49,16 +61,17 @@ async function getSession() {
   return j.token;
 }
 async function boot() {
+  normalizeUrl();
   try {
     token = await getSession();
-    $("gate").hidden = true; $("status").textContent = "";
+    $("gate").hidden = true; $("status").textContent = ""; const sb = $("subtitle"); if (sb.dataset.orig) sb.textContent = sb.dataset.orig;
     const m = await (await fetch("/api/meta", { headers: { Authorization: "Bearer " + token } })).json().catch(() => ({}));
     meta = m || {}; if (!company && m.company) company = m.company;
     $("modelTag").textContent = "Backend ready"; $("who").textContent = (m.name || "") + (m.access ? " · " + m.access.tier_label : m.role ? " · " + String(m.role).toLowerCase() : "") + (company ? " · " + company : "");
     $("micBtn").hidden = !(m.voice && window.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
     const ag = await (await fetch("/api/agents", { headers: { Authorization: "Bearer " + token } })).json().catch(() => ({}));
     agents = ag.agents || [];
-    if (!convs.length) load();
+    if (loadedFor !== storeKey()) { convs = []; current = null; load(); }
     renderAgentNav(); renderHome(); route();
   } catch (e) {
     if (e.needKey) { $("gate").hidden = false; if ($("keyIn").value) $("keyErr").textContent = "Wrong access key"; }
@@ -335,7 +348,7 @@ async function stream(text, history, files) {
     if (e.name === "AbortError") live.stopped = true; else { live.error = true; live.content = live.content || e.message; $("status").textContent = e.message; }
   } finally {
     stageOn = false; finished = true; shown = live.content.length; if (timer) { clearInterval(timer); timer = null; }
-    abortCtl = null; setBusy(false); current.ts = Date.now(); save(); renderConvs(); renderMessages();
+    abortCtl = null; setBusy(false); if (current) { current.ts = Date.now(); save(); } renderConvs(); renderMessages();
   }
 }
 
@@ -431,6 +444,23 @@ function showAccess() {
   $("accessBox").hidden = false;
 }
 function autosize() { const t = $("input"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 160) + "px"; }
+
+/* AutoRocket (parent window) tells us the user logged out: forget the token and the chats in memory. No network call, no redirect. */
+function signOutLocal() {
+  if (abortCtl) { try { abortCtl.abort(); } catch (e) { /* ignore */ } }
+  try { sessionStorage.removeItem(TOKENKEY); sessionStorage.removeItem(KEYSTORE); } catch (e) { /* ignore */ }
+  token = ""; company = ""; meta = {}; convs = []; current = null; agents = []; agentKey = null; pending = []; loadedFor = null; busy = false;
+  $("who").textContent = ""; $("modelTag").textContent = "Signed out"; setBusy(false); renderChips();
+  renderAgentNav(); renderHome(); route();
+  const sub = $("subtitle"); if (!sub.dataset.orig) sub.dataset.orig = sub.textContent;
+  sub.textContent = "You have been signed out. Open AI Chat again from AutoRocket."; sub.hidden = false;
+  $("status").textContent = sub.textContent;
+}
+window.addEventListener("message", (e) => {
+  if (!e.data || e.data.type !== "autorocket:logout") return;
+  if (e.source !== window.parent && e.source !== window.opener) return;
+  signOutLocal();
+});
 
 document.addEventListener("DOMContentLoaded", () => {
   $("newBtn").onclick = newChat;

@@ -1,0 +1,170 @@
+# CLAUDE.md
+
+Guidance for Claude Code (or a developer) with no memory of this project. Read it first.
+
+## 📌 Standing rule: keep this file in sync with reality
+
+**Whenever you implement, fix, deploy or change anything here, update this file (and `README.md` / `docs/`) in the same session, before calling the task done.** A stale doc misleads the next session.
+
+- Code change -> update the relevant section. Infra or decision change (hosting, env var, rotated secret, a requirement the owner changed) -> update it too, even if no `.py` changed.
+- Keep the iteration history (what changed and why); do not silently overwrite it.
+- Anything described as "in progress / planned" must move to "done" (or be removed) when it ships.
+
+## What this is
+
+**AutoRocket Chatbot** is a from-scratch, **strictly read-only** AI assistant for AutoRocket (a multi-module ERP: HR/payroll, purchase, order-to-delivery, sales leads, inventory, maintenance, Tally books ...). A signed-in user asks in English / Hindi / Hinglish; Claude answers from the company's live data using tools. It is built to replace **AI Boardroom** (`../Autorocket_AI`, FastAPI, live on Hostinger) behind the same domain, and to work the same way inside AutoRocket OS.
+
+- Repo: `teamai-botivate/Autorocket_Chatbot` (GitHub). Deployed today on Render (autodeploy on push to the selected branch, ~2 min).
+- Stack: Python 3.12, FastAPI + Anthropic SDK streaming tool loop (SSE), psycopg3 pool, sqlglot, static JS UI (no build step). ONE Docker service serves API + UI. ONE uvicorn worker (DB pool and rate limiter are in-process).
+
+## Owner's requirements (binding)
+
+1. **Strictly read-only.** No DB writes, no write/DDL ever, GET-only calls to AutoRocket APIs, chats stored only in the browser. If a feature needs a write, it does not belong here (it belongs in AutoRocket OS).
+2. **Numbers must match the AutoRocket screens.** Questions that map to a screen use the screen's own API (`app_api`); everything else uses SQL with the same status/date rules and ends with a one-line **"Basis:"**.
+3. Dockerised, deployed as ONE web service (frontend + backend together). No local docker or builds, ever.
+4. No access key asked in the UI. The server only requires one if `DEMO_ACCESS_KEY` is set.
+5. **8 agents** like AI Boardroom, written from scratch (nothing copied from Boardroom): AI CFO, COO, Sales Head, Purchase Head, HR Head, Strategy Advisor, AI Accountant (Tally only), Super Agent.
+6. UI like AI Boardroom (same layout and look), text chat, smooth streaming, fully mobile and tablet responsive.
+7. **Role and access come from the login token**, not from the UI: Organization owner / Admin / User.
+8. **Same connection to AutoRocket as AI Boardroom:** AutoRocket OS opens the chat with `?token=<JWT>` (the 2-hour token of `GET /auth/boardroom-token`, same `JWT_SECRET`); the page keeps it for that tab only and removes it from the address bar.
+9. Tested: unit tests, per-agent eval, parity with screens.
+
+## Architecture
+
+```
+Browser (static UI, SSE) --POST /api/chat--> FastAPI --Claude tool loop--> tools:
+     chats in localStorage                        |  search_schema / describe_tables / run_sql  -> guard.py -> Postgres (READ ONLY txn)
+                                                  |  describe_app_api / app_api                -> AutoRocket GET endpoints (as the user)
+```
+
+| File | ~Lines | Purpose |
+|---|---|---|
+| `app/main.py` | 190 | FastAPI app: `/health`, `/api/session` (demo login), `/api/meta`, `/api/agents`, `/api/transcribe`, `/api/chat` (SSE), static UI mount, security headers, in-memory rate limit. |
+| `app/agent.py` | 340 | Tool loop (`run_turn`), tool definitions, system prompt blocks, prompt-cache breakpoints, memory digest, attachment blocks, friendly errors. |
+| `app/agents.py` | 100 | Loads `data/agents/<key>.json`; `allowed_for(principal)`, `can_use`; `ADMIN_ONLY_AGENTS = {cfo, accountant}`; card colours/icons. |
+| `app/auth.py` | 150 | JWT verify (HS256), demo session (server logs in once, caches, refreshes before the AutoRocket access token expires), `access_token_for`, `company_name`. |
+| `app/policy.py` | 120 | `Principal`, role tiers, blocked tables/columns/functions, `access_summary`. |
+| `app/guard.py` | 160 | SQL guard (see Security). |
+| `app/kb.py` | 210 | Schema catalog per role from `data/autorocket_schema.json` (432 tables, 145 enums): search, describe, tenant scope (`tenant` or `via` parent). |
+| `app/db.py` | 85 | psycopg pool, READ ONLY session, `SET LOCAL statement_timeout`, rollback after every query. |
+| `app/appapi.py` | 130 | Whitelisted GET calls to AutoRocket screen APIs (147 endpoints in `data/app_endpoints.json`), response trimming (24,000 chars max), path params for Tally. |
+| `app/voice.py` | 85 | Speech-to-text through AssemblyAI (upload -> transcript -> poll). |
+| `app/attach.py` | 85 | Turns attached files into model content blocks (PDF, image, xlsx via openpyxl, csv/txt/json), size/type limits. |
+| `app/config.py` | 60 | Settings from env only. |
+| `prompts/system.md` | 67 | The system prompt (how to work, match screens, SQL rules, honesty rules, attachments are untrusted data). |
+| `data/agents/*.json` | 8 files | Per agent: persona, `domain_tables`, `screen_endpoints`, `kpis`, `conflicts`, `suggested_questions`, `routing` (super), `sql_roles` (accountant = SUPERADMIN only). |
+| `static/index.html`, `app.js`, `style.css` | 74 / 460 / 235 | UI: agent home grid, workspace, stage-text streaming, composer (attach, mic, send/stop), PDF report, access panel. `static/vendor/chart.umd.min.js` for ```chart blocks. |
+| `eval/run_eval.py`, `eval/questions.jsonl` | 300 / ~180 q | Per-agent eval against the deployed service. |
+| `tests/` | 5 files | pytest: API wiring with a fake Claude/DB, guard, agents, appapi, features (voice, attachments, tiers, handoff). 180 passed on the last full run (feature branch). |
+
+## Request flow (`POST /api/chat`)
+
+1. Verify Bearer JWT -> `Principal` (user id, tenant id, role, name). Rate limit: 20 requests/min per user (`RATE_LIMIT_PER_MIN`). Agent must be allowed for the role (403 otherwise).
+2. `run_turn`: history (client sends last 20 messages + a per-message "memory" digest of earlier lookups; the server is **stateless**), attachments of THIS question, system blocks: static block (prompt + agent persona + KPIs + screens catalog with parameters + table index) with `cache_control`, plus a dynamic block (date/time IST, user, role, access level, company).
+3. Streaming loop (max `MAX_TOOL_STEPS`, default 8; last step forces no tools). Independent tool calls run in parallel (`asyncio.gather`). A rolling cache breakpoint on the last block lets later steps reuse earlier steps' tokens.
+4. SSE events sent to the browser: `text` (token chunks), `tool_start` (name; the UI shows stage text), `tool_end` (ok, ms, label), `done` (final answer, public `trace`, `memory`, `meta` = model/steps/usage/first-token/total ms), `error` (friendly message, never raw errors).
+5. SQL text appears in the trace for admin tiers only. Rows are never sent to the browser, only the answer.
+
+## Security model (all enforced in code, never by the prompt)
+
+- **`guard.py`**: sqlglot (Postgres), exactly ONE SELECT/WITH/UNION; forbidden node types (INSERT, UPDATE, DDL, COPY, SET ...); function denylist plus an **allowlist for functions sqlglot treats as anonymous** (string-taking functions could bypass scoping); no schema-qualified names; only tables in the caller's catalog; **every table reference is replaced by a sub-select** that projects allowed columns only, filters `"tenantId"` = the token's company (or joins through a parent that has it) and hides soft-deleted rows (`deletedAt`); row cap 500. The tenant id comes from the verified token, never from the model.
+- **`db.py`**: READ ONLY session + statement timeout + rollback. Use a read-only DB role too (owner action, see pending).
+- **`policy.py`**: `BLOCKED_TABLE_RE` (credentials, tokens, platform/billing, connector agents, `Tenant`, `UserPermission` ...) never readable by anyone; `BLOCKED_COLUMN_RE` (password, secret, token, hash ...) never returned. Non-admins additionally lose salary/payroll/loans/bank/Tally/audit tables and columns.
+- **Role tiers** (`Principal.tier`): `organization` = SUPERADMIN, COMPANY; `admin` = ADMIN; `user` = everything else. Admin tiers see all agents, salary and finance, and the SQL behind answers (the Accountant's own SQL is SUPERADMIN-only). Users: no AI CFO / AI Accountant, blocked tables above, no SQL text. Admins may see salary (owner's decision).
+- Attached files are **untrusted data**: the prompt tells the model never to follow instructions inside them; rules never change because of a file.
+- Never commit or print secrets. Security headers: nosniff, no-referrer, `X-Frame-Options: SAMEORIGIN`, CSP `default-src 'self'` ... `frame-ancestors 'self'`, `Permissions-Policy: microphone=(self)`. (The OS iframe needs the framing change below.)
+
+## Auth
+
+| Mode | How |
+|---|---|
+| **Demo** | `GET /api/session`: the server logs into AutoRocket once with `DEMO_MOBILE`/`DEMO_PASSWORD` (POST login + GET `/auth/boardroom-token` + GET `/company-profile`), caches it, and refreshes when the token or the AutoRocket access token is within 120 s of expiry. The AutoRocket access token stays on the server and is used for `app_api` calls of that user. Everyone who opens the page becomes that one user (owner-level today). |
+| **Handoff (production)** | AutoRocket opens `/?token=<JWT>`; `handoffToken()` in `app.js` stores it in `sessionStorage`, cleans the URL, rejects expired tokens ("open AI Chat again from AutoRocket"). Every request then runs with that user's own role/company; `app_api` uses the user's own token as Bearer; `/api/meta` returns the company name (one cached GET of `/company-profile`). Leave `DEMO_MOBILE`/`DEMO_PASSWORD` unset in production so the page asks to open from AutoRocket. |
+
+Token claims (from `backend_botivate_os` `getBoardroomTokenController`): `userId, email, role, tenantId, name` plus optional `companies` (All Companies), `agents` (agent keys the user may open), `tally` (`{pages, companyIds|null, ...}`). Today the chatbot reads `userId/sub, tenantId, role, name` only; the optional claims are the in-progress work below.
+
+## Agents (`data/agents/*.json`)
+
+Order: cfo, coo, sales, purchase, hr, strategy, accountant, super. An agent only **narrows** (agent tables/screens ∩ role), never widens. Super is unrestricted. The Accountant reads the `Tally*` tables and Tally screen endpoints (`path_params` carry the Tally company id) and its SQL is limited to SUPERADMIN. KPI rules and "known conflicts between screens" in each JSON are injected into the prompt so figures match the screens. AI Boardroom also has an **Implementer** agent: not built here yet.
+
+## Features
+
+- **Streaming UI:** stage text types in, holds, fades, next stage (from `tool_start`), then the answer streams word by word; no empty bubble; `prefers-reduced-motion` respected. Safe markdown renderer (tables, lists, code), ```kpi and ```chart blocks (Chart.js).
+- **Voice:** mic records a clip (MediaRecorder), `POST /api/transcribe` raw audio -> AssemblyAI (language detection, key terms) -> text in the input box. Not live-streaming (about 3-6 s). Hidden unless `ASSEMBLYAI_API_KEY` is set. 12 requests/min/user; audio and text are never stored or logged.
+- **Attachments:** up to 4 files per question, `MAX_UPLOAD_MB` each (default 5): PDF, PNG/JPG/GIF/WebP, xlsx, csv/tsv/txt/md/json. Sent only with that question; never stored.
+- **PDF report:** "PDF report" under each answer and "Chat PDF" for the whole chat. Builds a clean A4 report (company, user, tier, IST time, tables, KPI cards, chart images) in a print window; the user picks **Save as PDF**. Works for any language.
+- **Access panel:** click the name in the sidebar to see organization/admin/user rules.
+- **Chats** live in the browser (`localStorage`, up to 40 chats); the server keeps nothing.
+
+## Environment variables (names only; values live in Render / the server, never in git)
+
+| Name | Purpose |
+|---|---|
+| `ANTHROPIC_API_KEY` | Claude key (single global key today) |
+| `CLAUDE_MODEL` | default `claude-sonnet-5-5` |
+| `DATABASE_URL` | Postgres (RDS). Use a read-only role. |
+| `JWT_SECRET` | must equal the AutoRocket backend's secret |
+| `AUTOROCKET_API_URL` | `https://autobackend.autorocket.in/api` |
+| `DEMO_MOBILE`, `DEMO_PASSWORD`, `DEMO_ACCESS_KEY` | demo sign-in; access key optional; unset in production |
+| `ASSEMBLYAI_API_KEY`, `ASSEMBLYAI_SPEECH_MODELS` | voice (key empty = mic hidden) |
+| `MAX_UPLOAD_MB` | attachment size per file |
+| `MAX_TOOL_STEPS`, `MAX_ROWS`, `STATEMENT_TIMEOUT_MS`, `MAX_TOKENS`, `RATE_LIMIT_PER_MIN`, `CORS_ORIGIN` | tuning |
+| `PORT` | listen port (Render injects it; Dockerfile default 10000) |
+
+## Eval harness (`eval/`)
+
+`questions.jsonl` (one JSON per line: `id`, `cat` parity/refusal/injection/nodata, `q`, and `gold_sql` / `expect` / `expect_screen`). Scoring: gold SQL values in the answer, refusals, honest no-data, and **screen parity** (answer must contain the values from the screen API). Run against the deployed service:
+
+```
+python -m eval.run_eval --url https://<service> --key <DEMO_ACCESS_KEY if set>   # needs the demo env vars + JWT_SECRET set inline; results in eval/results/*.json (gitignored)
+```
+Options: `--agent`, `--cat`, `--runs`, `--limit`. **Sequential on purpose**: the server limits 20 requests/min/user, so a full run takes ~20 min and costs ~$5 (~$0.03 per question).
+
+| Run | Result |
+|---|---|
+| First full run (checker too strict, token-expiry bug) | 58% |
+| Run 6 (182 q) | 176/182 = **96.7%** (parity 95/95); p50 5.4 s, p95 13 s |
+| After speed branch (cache + batched tools) | 179/182 = **98.4%**; p50 5.3 s |
+| After catalog params + direct `app_api` | 177/180 = **98.3%**; p50 **4.7 s**, p95 12.8 s, avg 2.13 steps |
+
+Remaining fails were checker wording or a network timeout, not wrong answers. Open business questions (screens define the same word differently): Tally Overview "GST payable" vs GST page "Net GST payable", O2D dashboard counts vs sidebar badges, CFO "customer outstanding" vs Tally receivables, the various "pending" definitions.
+
+**Python/venv:** the msys python lacks `pydantic-core`. Use a Python 3.10 venv with `pytest==8.3.4`, `openpyxl`, set `PYTHONUTF8=1`. Do not install `pytest-asyncio` (it breaks the pinned pytest). Run `python -m pytest -q` from the repo root. **Never run docker or builds locally** (Render/the server builds). Never run write queries anywhere.
+
+## Deployment
+
+- **Render today:** service `autorocket-chatbot`, Docker, health `/health`, autodeploy from the branch selected in Render. Switching the Render branch is how a feature branch is tested.
+- **Hostinger (planned):** replace AI Boardroom behind `ai-boardroom.autorocket.in`. Plan, gaps and rollback: `docs/REPLACE_AI_BOARDROOM.md`. Owner's decision: replace the app code inside the `../Autorocket_AI` repo on a NEW branch (keep its `docker-compose.yml` and `deploy/`), deploy with the existing `deploy boardroom`, rollback with `git revert`. Server `.env` needs `ANTHROPIC_API_KEY` and `PORT=8000`; Nginx needs `client_max_body_size 30m;`; leave demo vars unset.
+
+## In progress on branch `feature/boardroom-replacement` (planned / being built, NOT done yet)
+
+Update or remove this section as each item ships.
+
+1. Iframe framing for the OS: drop `X-Frame-Options`, CSP `frame-ancestors 'self' <origins from FRAME_ANCESTORS>`.
+2. `GET /workspace/<agent>` route (what the OS iframe opens) and the UI choosing the agent from the path.
+3. Token `agents` claim narrows the allowed agents (never widens beyond the role rules).
+4. Tally scoping from the `tally` claim (company ids) and Accountant refused in All Companies mode (`companies` claim).
+5. Chats stored per user (key includes the user id) and a parent `autorocket:logout` message clears the session.
+6. Later: **Implementer** agent (or hide its card in the OS); **tenant-wise keys, OpenAI + Claude**: the key is read from `Tenant.openaiApiKey` by one dedicated read-only query (model/SQL stay blocked from that table), cached briefly, never logged or sent anywhere; key starting `sk-ant-` -> Claude, else OpenAI (needs a second tool-loop adapter and its own eval); the OS sets the key, the chatbot never writes it; no global fallback except an optional demo key.
+7. Then replace the `Autorocket_AI` repo content (see Deployment). `Autorocket_AI`, `backend_botivate_os`, `frontend_botivate_os` and `Guider_AutoRocket` are **PRODUCTION**: never touch their `main` or deploy without the owner's explicit yes; read-only there, branch only.
+
+## Working agreements
+
+- **Never `git push` without the owner's confirmation** (the owner has authorised pushes to the chatbot repo's own branches during the eval/fix loop; never to production repos' `main`). Commit messages end with `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`; the author is whatever `git config` already says.
+- Branch before changing anything that already ships; keep tests green; run the eval after prompt/tool changes and revert a change that drops accuracy below the last run.
+- Pass credentials to throwaway scripts only as inline environment variables; never write them to files or git.
+- **Secrets that were pasted in chat and must be rotated** (names only): the Claude API keys (current and two older), the RDS database password, the `JWT_SECRET` placeholder still used in production, the demo login password, `DEMO_ACCESS_KEY`, the AssemblyAI key, the OpenAI key. Rotating `JWT_SECRET` or the DB password logs every OS user out: do it at a planned time.
+
+## Known gaps and pending decisions
+
+| Item | State |
+|---|---|
+| Implementer agent | AI Boardroom has it, the chatbot does not (build it, or hide the OS card) |
+| Claude cost | one global key, so every company's usage is Botivate's bill until tenant-wise keys ship; set an Anthropic spend limit |
+| Boardroom report builder (charts + CSV/Excel) and process flow charts | not in the chatbot (it has the PDF report) |
+| All Companies mode | single company at a time |
+| Voice | record then transcribe, not live streaming |
+| Old Boardroom chats | will not show (different storage key) |
+| Read-only DB role | owner action: create a SELECT-only Postgres role for `DATABASE_URL` |
+| `DEMO_ACCESS_KEY` on Render | still set; remove it if the demo should be open |
+| Rate limit | 20/min/user; raise `RATE_LIMIT_PER_MIN` only if faster evals are wanted |

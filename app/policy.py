@@ -77,6 +77,11 @@ class Principal:
     role: str
     name: str = ""
     company: str = ""
+    # Claims of the AutoRocket token (AI Boardroom hand-off). All optional; see auth.verify_token.
+    agents: tuple[str, ...] | None = None  # None = the token puts no limit on which agents may be opened
+    multi_company: bool = False  # "All Companies" view: the token lists 2+ companies
+    tally_pages: tuple[str, ...] | None = None  # None = no `tally` claim = no Tally access
+    tally_company_ids: tuple[str, ...] | None = None  # None = every Tally company of the tenant
 
     @property
     def is_admin(self) -> bool:

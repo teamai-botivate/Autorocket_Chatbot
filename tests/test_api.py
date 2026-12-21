@@ -24,8 +24,11 @@ def env(monkeypatch):
     get_settings.cache_clear()
 
 
-def token(role="SUPERADMIN"):
-    return jwt.encode({"userId": "u1", "tenantId": TENANT, "role": role, "name": "T", "exp": int(time.time()) + 600}, SECRET, algorithm="HS256")
+def token(role="SUPERADMIN", **claims):
+    """Like AutoRocket's boardroom token: carries a `tally` claim (the AI Accountant needs a Tally page). Extra claims can override."""
+    body = {"userId": "u1", "tenantId": TENANT, "role": role, "name": "T", "tally": {"pages": ["overview"], "companyIds": None}, "exp": int(time.time()) + 600}
+    body.update(claims)
+    return jwt.encode({k: v for k, v in body.items() if v is not Ellipsis}, SECRET, algorithm="HS256")
 
 
 class Block:

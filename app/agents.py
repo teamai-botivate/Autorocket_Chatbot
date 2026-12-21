@@ -81,8 +81,18 @@ def get_agent(key: str) -> AgentDef | None:
 
 
 def allowed_for(p: Principal) -> list[AgentDef]:
+    """Role rule AND the token's `agents` claim (AutoRocket's AI Boardroom permissions). The claim only narrows."""
     ag = _load()
-    return [ag[k] for k in ORDER if k in ag and (p.is_admin or k not in ADMIN_ONLY_AGENTS)]
+    out = []
+    for k in ORDER:
+        if k not in ag or (not p.is_admin and k in ADMIN_ONLY_AGENTS):
+            continue
+        if p.agents is not None and k not in p.agents:
+            continue
+        if k == "accountant" and not p.tally_pages:  # the Accountant reads Tally; no Tally page in the token = no Accountant
+            continue
+        out.append(ag[k])
+    return out
 
 
 def can_use(p: Principal, key: str) -> bool:

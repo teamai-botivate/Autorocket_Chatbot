@@ -163,7 +163,7 @@ async def _exec_tool(p: Principal, name: str, args: dict, trace: dict, access: s
             trace["sample"] = text[:600]
             return text, False
         if name == "run_sql":
-            g = guard(str(args.get("sql", "")), cat, p.tenant_id, s.max_rows)
+            g = guard(str(args.get("sql", "")), cat, p.tenant_id, s.max_rows, p.tally_company_ids, p.tally_pages is not None)
             trace["sql"] = g.original
             trace["tables"] = g.tables
             res = await run_read_only(g.sql, s.max_rows, s.statement_timeout_ms)

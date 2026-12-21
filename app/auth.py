@@ -34,7 +34,18 @@ def verify_token(token: str) -> Principal:
     role = str(c.get("role") or "USER").upper()
     if not uid or not tid:
         raise AuthError("Token has no user or company.")
-    return Principal(user_id=uid, tenant_id=tid, role=role, name=str(c.get("name") or "")[:80])
+    agents = c.get("agents")
+    agents = tuple(sorted({a.strip().lower() for a in agents if isinstance(a, str) and a.strip()})) if isinstance(agents, list) else None
+    comps = c.get("companies")
+    multi = isinstance(comps, list) and sum(1 for x in comps if isinstance(x, dict) and x.get("id")) >= 2
+    pages = ids = None
+    t = c.get("tally")
+    if isinstance(t, dict) and isinstance(t.get("pages"), list):
+        pages = tuple(p for p in t["pages"] if isinstance(p, str))
+        cid = t.get("companyIds")
+        ids = tuple(x for x in cid if isinstance(x, str)) if isinstance(cid, list) else None
+    return Principal(user_id=uid, tenant_id=tid, role=role, name=str(c.get("name") or "")[:80],
+                     agents=agents, multi_company=multi, tally_pages=pages, tally_company_ids=ids)
 
 
 def same_key(given: str, expected: str) -> bool:
