@@ -237,7 +237,26 @@ def _memory_digest(traces: list[dict]) -> str:
     return "\n".join(parts)[:2800]
 
 
-async def run_turn(p: Principal, history: list[dict], message: str, access_token: str = "", agent_key: str = "super", attachments: "list[dict] | None" = None) -> AsyncIterator[dict]:
+_tenant_clients: dict[tuple[str, int], Any] = {}
+
+
+def client_for(tk) -> Any:
+    """The AI client for one company's own key (Claude -> Anthropic SDK, OpenAI -> adapter with the same streaming interface)."""
+    k = (tk.provider, hash(tk.key))
+    c = _tenant_clients.get(k)
+    if c is None:
+        if len(_tenant_clients) > 200:
+            _tenant_clients.clear()
+        if tk.provider == "openai":
+            from .llm_openai import make_openai_client
+            c = make_openai_client(tk.key)
+        else:
+            c = AsyncAnthropic(api_key=tk.key, max_retries=2, timeout=120)
+        _tenant_clients[k] = c
+    return c
+
+
+async def run_turn(p: Principal, history: list[dict], message: str, access_token: str = "", agent_key: str = "super", attachments: "list[dict] | None" = None, llm: Any = None, model: "str | None" = None, own_key: bool = False) -> AsyncIterator[dict]:
     """Yields events: text, tool_start, tool_end, done, error."""
     s = get_settings()
     t0 = time.perf_counter()
@@ -270,14 +289,14 @@ async def run_turn(p: Principal, history: list[dict], message: str, access_token
     try:
         for step in range(s.max_tool_steps):
             last = step == s.max_tool_steps - 1
-            kwargs: dict[str, Any] = dict(model=s.model, max_tokens=s.max_tokens, system=system, messages=msgs)
+            kwargs: dict[str, Any] = dict(model=model or s.model, max_tokens=s.max_tokens, system=system, messages=msgs)
             if tools:
                 kwargs["tools"] = tools
             if last and tools:
                 kwargs["tool_choice"] = {"type": "none"}
             _mark_cache(msgs)
             step_text = ""
-            async with client().messages.stream(**kwargs) as stream:
+            async with (llm or client()).messages.stream(**kwargs) as stream:
                 async for ev in stream:
                     if ev.type == "content_block_delta" and getattr(ev.delta, "type", "") == "text_delta":
                         if first_token_ms is None:
@@ -335,16 +354,21 @@ async def run_turn(p: Principal, history: list[dict], message: str, access_token
             "trace": public_trace,
             "memory": _memory_digest(traces),
             "meta": {
-                "model": s.model, "agent": ag.key if ag else "", "steps": steps, "usage": usage,
+                "model": model or s.model, "agent": ag.key if ag else "", "steps": steps, "usage": usage,
                 "first_token_ms": first_token_ms, "total_ms": int((time.perf_counter() - t0) * 1000),
             },
         }
     except Exception as e:  # noqa: BLE001
-        yield {"type": "error", "message": _friendly_llm_error(e)}
+        yield {"type": "error", "message": _friendly_llm_error(e, own_key)}
 
 
-def _friendly_llm_error(e: Exception) -> str:
+def _friendly_llm_error(e: Exception, own_key: bool = False) -> str:
     n = type(e).__name__
+    low = str(e).lower()
+    if "insufficient_quota" in low or "credit balance" in low or "billing" in low:
+        return "The AI account of your company has no credit left. Ask your admin to check billing with the AI provider."
+    if own_key and ("Authentication" in n or "PermissionDenied" in n):
+        return "Your company's AI key was rejected. Ask your admin to update it in AutoRocket (Company Profile)."
     if "RateLimit" in n:
         return "The AI service is busy right now. Please try again in a moment."
     if "Authentication" in n or "PermissionDenied" in n:

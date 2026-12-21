@@ -167,3 +167,10 @@ Update or remove this section as each item ships.
 | Read-only DB role | owner action: create a SELECT-only Postgres role for `DATABASE_URL` |
 | `DEMO_ACCESS_KEY` on Render | still set; remove it if the demo should be open |
 | Rate limit | 20/min/user; raise `RATE_LIMIT_PER_MIN` only if faster evals are wanted |
+
+## Update log: feature/boardroom-replacement (2026-12-21)
+- **Company-wise AI key (done):** `app/tenantkey.py` reads `Tenant."openaiApiKey"` (the key AutoRocket OS stores per company on the Company Profile screen) with one parameterised READ ONLY query (`db.fetch_one_read_only`), cached 5 min, never logged/exposed; `sk-ant-` = Claude (Anthropic SDK), anything else = OpenAI through `app/llm_openai.py` (adapter with the same streaming interface, model env `OPENAI_MODEL`, default gpt-4o, as Boardroom). No company key: the server `ANTHROPIC_API_KEY` is used if set (demo/Render), else HTTP 409 "AI is not set up for your company yet ... Company Profile". The chatbot never writes the key; OS Company Profile owns it. Errors: rejected key and no-credit have their own messages.
+- **Frame ancestors default:** `https://autorocket.in` and `https://www.autorocket.in` (the OS website) are allowed by default; `FRAME_ANCESTORS` adds more.
+- **Attachments:** 50 MB hardcoded (see Features). **Implementer agent:** done (knowledge from the Boardroom implementer guide, no tools). **Default port 8000.**
+- Tests: 220 passing. Not yet verified in a real iframe on the production domain.
+- Server `.env` of the Hostinger Boardroom (names only, checked 2026-12-21): DATABASE_URL, JWT_SECRET, JWT_ALGORITHM, BOTIVATE_CONTEXTS_DIR, OPENAI_API_KEY (placeholder), OPENAI_MODEL, ASSEMBLYAI_API_KEY, DASHBOARD_LAYER, AUTOROCKET_API_URL. The chatbot needs only DATABASE_URL, JWT_SECRET, AUTOROCKET_API_URL, ASSEMBLYAI_API_KEY from it. Known risk: production JWT_SECRET is still the published placeholder; rotate it (OS backend + all services together) soon after the cutover.

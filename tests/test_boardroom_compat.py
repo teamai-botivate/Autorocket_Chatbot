@@ -106,11 +106,11 @@ def test_frame_headers(monkeypatch):
 
     c = TestClient(app)
     r = c.get("/health")
-    assert "X-Frame-Options" not in r.headers and r.headers["Content-Security-Policy"].endswith("frame-ancestors 'self'")
+    assert "X-Frame-Options" not in r.headers and r.headers["Content-Security-Policy"].endswith("frame-ancestors 'self' https://autorocket.in https://www.autorocket.in")
     monkeypatch.setenv("FRAME_ANCESTORS", "https://app.autorocket.in, http://localhost:3000, javascript:alert(1), *, https://evil.com/path, https://a b.com")
     get_settings.cache_clear()
     csp = c.get("/health").headers["Content-Security-Policy"]
-    assert csp.endswith("frame-ancestors 'self' https://app.autorocket.in http://localhost:3000")
+    assert csp.endswith("frame-ancestors 'self' https://autorocket.in https://www.autorocket.in https://app.autorocket.in http://localhost:3000")
     assert "evil" not in csp and "javascript" not in csp and " * " not in csp
 
 

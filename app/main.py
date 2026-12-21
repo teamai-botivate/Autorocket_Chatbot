@@ -19,11 +19,13 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, model_validator
 
 from . import agents as agents_mod
+from . import agent as agent_mod
 from .agent import run_turn
 from .auth import AuthError, access_token_for, company_name, demo_session, same_key, verify_token
 from .config import ROOT, get_settings
 from .db import close_pool
 from .kb import catalog_for
+from . import tenantkey
 from . import voice as voice_mod
 from .policy import Principal, access_summary
 
@@ -50,13 +52,15 @@ if _s.cors_origin:
     app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in _s.cors_origin.split(",") if o.strip()], allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type", "x-access-key"])
 
 
+# the AutoRocket OS website (opens this chat in an iframe, like AI Boardroom); FRAME_ANCESTORS can add more
+DEFAULT_FRAME_ORIGINS = ("https://autorocket.in", "https://www.autorocket.in")
 _ORIGIN_RE = re.compile(r"^https?://[A-Za-z0-9.-]+(:\d+)?$")
 
 
 def _frame_ancestors() -> str:
     """'self' plus the AutoRocket OS origins from FRAME_ANCESTORS (comma separated; anything that is not a plain origin is ignored)."""
     extra = [o.strip().rstrip("/") for o in get_settings().frame_ancestors.split(",")]
-    return " ".join(["'self'", *dict.fromkeys(o for o in extra if _ORIGIN_RE.match(o))])
+    return " ".join(["'self'", *dict.fromkeys(o for o in [*DEFAULT_FRAME_ORIGINS, *extra] if _ORIGIN_RE.match(o))])
 
 
 @app.middleware("http")
@@ -187,9 +191,17 @@ async def chat(req: ChatReq, request: Request, authorization: str | None = Heade
     if req.agent == "accountant" and p.multi_company:
         raise HTTPException(409, "The AI Accountant works on one company at a time. Select a single company in AutoRocket and open it again.")
     access = await access_token_for(p.user_id) or (authorization or "")[7:].strip()
+    # the company's own AI key (OS Company Profile), Claude or OpenAI; else the server key (demo / Render); else a clear message
+    tk = await tenantkey.resolve(p.tenant_id)
+    if tk:
+        llm, model = agent_mod.client_for(tk), (get_settings().openai_model if tk.provider == "openai" else get_settings().model)
+    elif get_settings().anthropic_api_key:
+        llm, model = None, None
+    else:
+        raise HTTPException(409, "AI is not set up for your company yet. Ask your admin to add the AI key in AutoRocket (Company Profile).")
 
     async def gen():
-        agen = run_turn(p, [m.model_dump() for m in req.history], req.message, access, req.agent, [a.model_dump() for a in req.attachments] or None)
+        agen = run_turn(p, [m.model_dump() for m in req.history], req.message, access, req.agent, [a.model_dump() for a in req.attachments] or None, llm, model, bool(tk))
         try:
             async for ev in agen:
                 if await request.is_disconnected():

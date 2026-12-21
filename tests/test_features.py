@@ -218,7 +218,7 @@ def test_handoff_token_is_used_for_role_and_screen_access(monkeypatch):
 
     seen = {}
 
-    async def fake_turn(p, history, message, access, agent_key, attachments=None):
+    async def fake_turn(p, history, message, access, agent_key, attachments=None, *rest):
         seen.update(role=p.role, tier=p.tier, tenant=p.tenant_id, access=access)
         yield {"type": "done", "content": "ok", "trace": [], "memory": "", "meta": {}}
 

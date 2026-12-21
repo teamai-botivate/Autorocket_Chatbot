@@ -83,3 +83,16 @@ async def run_read_only(sql: str, max_rows: int, timeout_ms: int) -> dict:
     truncated = len(fetched) > max_rows
     rows = [[_json_safe(v) for v in r] for r in fetched[:max_rows]]
     return {"columns": cols, "rows": rows, "row_count": len(rows), "truncated": truncated}
+
+
+async def fetch_one_read_only(sql: str, params: tuple = (), timeout_ms: int = 5000) -> tuple | None:
+    """One parameterised row from a READ ONLY transaction (used for the company's AI key; never exposed to the model)."""
+    pool = await get_pool()
+    async with pool.connection() as conn:
+        try:
+            async with conn.cursor() as cur:
+                await cur.execute(f"SET LOCAL statement_timeout = {int(timeout_ms)}")
+                await cur.execute(sql, params)
+                return await cur.fetchone()
+        finally:
+            await conn.rollback()
