@@ -39,7 +39,7 @@ def test_role_access_to_agents():
     assert set(keys_user) <= set(keys_admin)
 
 
-def test_all_eight_agents_load_with_valid_scope():
+def test_all_agents_load_with_valid_scope():
     from app import appapi
 
     ags = A._load()
@@ -47,7 +47,7 @@ def test_all_eight_agents_load_with_valid_scope():
     reg = appapi.registry()
     for k, a in ags.items():
         assert a.persona and a.icon and a.tagline
-        if k != "super":
+        if k not in ("super", "implementer"):
             assert a.tables and a.kpis
             assert a.endpoints <= set(reg), (k, a.endpoints - set(reg))
     assert ags["accountant"].sql_roles == frozenset({"SUPERADMIN"})

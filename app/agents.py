@@ -12,7 +12,7 @@ from functools import lru_cache
 from .config import ROOT
 from .policy import Principal
 
-ORDER = ["cfo", "coo", "sales", "purchase", "hr", "strategy", "accountant", "super"]
+ORDER = ["cfo", "coo", "sales", "purchase", "hr", "strategy", "implementer", "accountant", "super"]
 # Normal users do not get the finance agents (the data behind them is admin-only in the app).
 ADMIN_ONLY_AGENTS = {"cfo", "accountant"}
 
@@ -25,6 +25,7 @@ CARDS = {
     "purchase": {"icon": "🛒", "color": "#db8f84", "tagline": "Indents, purchase orders and vendors"},
     "hr": {"icon": "👥", "color": "#9a86df", "tagline": "People, attendance and leave"},
     "strategy": {"icon": "🧭", "color": "#d26f95", "tagline": "Company scorecard and trends"},
+    "implementer": {"icon": "🧩", "color": "#6366f1", "tagline": "Setup, access and how-to"},
     "accountant": {"icon": "📒", "color": "#c07a5a", "tagline": "Tally: outstanding, P&L, GST"},
     "super": {"icon": "🚀", "color": "#2a2470", "tagline": "Everything in AutoRocket"},
 }
@@ -45,6 +46,8 @@ class AgentDef:
     suggestions: list[str] = field(default_factory=list)
     routing: str = ""
     sql_roles: frozenset[str] | None = None  # None = SQL for every role; else only these roles may run SQL (screens still enforce access)
+    knowledge: bool = False  # answers from a knowledge base (data/knowledge/<key>/*.md routed per question) instead of company data
+    use_tools: bool = True  # False = no SQL and no screen tools (the Implementer only explains how AutoRocket works)
 
 
 @lru_cache
@@ -72,6 +75,8 @@ def _load() -> dict[str, AgentDef]:
             suggestions=j.get("suggested_questions", [])[:8],
             routing=j.get("routing", ""),
             sql_roles=frozenset(r.upper() for r in j["sql_roles"]) if j.get("sql_roles") else None,
+            knowledge=bool(j.get("knowledge", False)),
+            use_tools=bool(j.get("use_tools", True)),
         )
     return out
 

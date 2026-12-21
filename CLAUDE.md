@@ -23,7 +23,7 @@ Guidance for Claude Code (or a developer) with no memory of this project. Read i
 2. **Numbers must match the AutoRocket screens.** Questions that map to a screen use the screen's own API (`app_api`); everything else uses SQL with the same status/date rules and ends with a one-line **"Basis:"**.
 3. Dockerised, deployed as ONE web service (frontend + backend together). No local docker or builds, ever.
 4. No access key asked in the UI. The server only requires one if `DEMO_ACCESS_KEY` is set.
-5. **8 agents** like AI Boardroom, written from scratch (nothing copied from Boardroom): AI CFO, COO, Sales Head, Purchase Head, HR Head, Strategy Advisor, AI Accountant (Tally only), Super Agent.
+5. **9 agents** like AI Boardroom: AI CFO, COO, Sales Head, Purchase Head, HR Head, Strategy Advisor, AI Implementer (how-to, no data), AI Accountant (Tally only), Super Agent. Eight are written from scratch; the Implementer's knowledge files were copied from Boardroom's `knowledge/implementer/*.md` with the owner's approval (flow-chart sections stripped).
 6. UI like AI Boardroom (same layout and look), text chat, smooth streaming, fully mobile and tablet responsive.
 7. **Role and access come from the login token**, not from the UI: Organization owner / Admin / User.
 8. **Same connection to AutoRocket as AI Boardroom:** AutoRocket OS opens the chat with `?token=<JWT>` (the 2-hour token of `GET /auth/boardroom-token`, same `JWT_SECRET`); the page keeps it for that tab only and removes it from the address bar.
@@ -52,7 +52,7 @@ Browser (static UI, SSE) --POST /api/chat--> FastAPI --Claude tool loop--> tools
 | `app/attach.py` | 85 | Turns attached files into model content blocks (PDF, image, xlsx via openpyxl, csv/txt/json), size/type limits. |
 | `app/config.py` | 60 | Settings from env only. |
 | `prompts/system.md` | 67 | The system prompt (how to work, match screens, SQL rules, honesty rules, attachments are untrusted data). |
-| `data/agents/*.json` | 8 files | Per agent: persona, `domain_tables`, `screen_endpoints`, `kpis`, `conflicts`, `suggested_questions`, `routing` (super), `sql_roles` (accountant = SUPERADMIN only). |
+| `data/agents/*.json` | 9 files | Per agent: persona, `domain_tables`, `screen_endpoints`, `kpis`, `conflicts`, `suggested_questions`, `routing` (super), `sql_roles` (accountant = SUPERADMIN only). |
 | `static/index.html`, `app.js`, `style.css` | 74 / 460 / 235 | UI: agent home grid, workspace, stage-text streaming, composer (attach, mic, send/stop), PDF report, access panel. `static/vendor/chart.umd.min.js` for ```chart blocks. |
 | `eval/run_eval.py`, `eval/questions.jsonl` | 300 / ~180 q | Per-agent eval against the deployed service. |
 | `tests/` | 5 files | pytest: API wiring with a fake Claude/DB, guard, agents, appapi, features (voice, attachments, tiers, handoff). 180 passed on the last full run (feature branch). |
@@ -85,7 +85,7 @@ Token claims (from `backend_botivate_os` `getBoardroomTokenController`): `userId
 
 ## Agents (`data/agents/*.json`)
 
-Order: cfo, coo, sales, purchase, hr, strategy, accountant, super. An agent only **narrows** (agent tables/screens ∩ role), never widens. Super is unrestricted. The Accountant reads the `Tally*` tables and Tally screen endpoints (`path_params` carry the Tally company id) and its SQL is limited to SUPERADMIN. KPI rules and "known conflicts between screens" in each JSON are injected into the prompt so figures match the screens. AI Boardroom also has an **Implementer** agent: not built here yet.
+Order: cfo, coo, sales, purchase, hr, strategy, implementer, accountant, super. An agent only **narrows** (agent tables/screens ∩ role), never widens. Super is unrestricted. The Accountant reads the `Tally*` tables and Tally screen endpoints (`path_params` carry the Tally company id) and its SQL is limited to SUPERADMIN. KPI rules and "known conflicts between screens" in each JSON are injected into the prompt so figures match the screens. **Implementer** (`data/agents/implementer.json`, `knowledge: true`, `use_tools: false`): no SQL, no screen tools. `app/guide.py` routes each question (plus the last user messages) by keywords to 1-3 of the 15 files in `data/knowledge/implementer/` (fallback core_overview + core_access); the text goes in the NON-cached second system block (the cached static block stays identical), the prompt is `prompts/implementer.md`, and the request is sent without `tools`. Open to every role (narrowed by the token `agents` claim like any agent), no Tally claim needed. Flow charts are not drawn (the files have no chart sections). To change its answers edit the `.md` files; a page with no knowledge file is a gap to fill, never something to guess. Eval: `cat: guide`, `expect: guide` items (steps present, no tools used).
 
 ## Features
 
@@ -144,7 +144,7 @@ Update or remove this section as each item ships.
 3. Token `agents` claim narrows the allowed agents (never widens beyond the role rules).
 4. Tally scoping from the `tally` claim (company ids) and Accountant refused in All Companies mode (`companies` claim).
 5. Chats stored per user (key includes the user id) and a parent `autorocket:logout` message clears the session.
-6. Later: **Implementer** agent (or hide its card in the OS); **tenant-wise keys, OpenAI + Claude**: the key is read from `Tenant.openaiApiKey` by one dedicated read-only query (model/SQL stay blocked from that table), cached briefly, never logged or sent anywhere; key starting `sk-ant-` -> Claude, else OpenAI (needs a second tool-loop adapter and its own eval); the OS sets the key, the chatbot never writes it; no global fallback except an optional demo key.
+6. **Implementer** agent: DONE (see Agents). Later: **tenant-wise keys, OpenAI + Claude**: the key is read from `Tenant.openaiApiKey` by one dedicated read-only query (model/SQL stay blocked from that table), cached briefly, never logged or sent anywhere; key starting `sk-ant-` -> Claude, else OpenAI (needs a second tool-loop adapter and its own eval); the OS sets the key, the chatbot never writes it; no global fallback except an optional demo key.
 7. Then replace the `Autorocket_AI` repo content (see Deployment). `Autorocket_AI`, `backend_botivate_os`, `frontend_botivate_os` and `Guider_AutoRocket` are **PRODUCTION**: never touch their `main` or deploy without the owner's explicit yes; read-only there, branch only.
 
 ## Working agreements
@@ -158,7 +158,7 @@ Update or remove this section as each item ships.
 
 | Item | State |
 |---|---|
-| Implementer agent | AI Boardroom has it, the chatbot does not (build it, or hide the OS card) |
+| Implementer flow charts | the Implementer answers in numbered steps; Boardroom's drawn flow charts are not included |
 | Claude cost | one global key, so every company's usage is Botivate's bill until tenant-wise keys ship; set an Anthropic spend limit |
 | Boardroom report builder (charts + CSV/Excel) and process flow charts | not in the chatbot (it has the PDF report) |
 | All Companies mode | single company at a time |

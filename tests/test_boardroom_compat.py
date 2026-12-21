@@ -64,14 +64,14 @@ def keys(p):
 
 def test_agents_claim_narrows_never_widens():
     admin = Principal("u", "t", "ADMIN", tally_pages=("pl",))
-    assert len(keys(admin)) == 8
+    assert len(keys(admin)) == 9
     assert keys(Principal("u", "t", "ADMIN", agents=("coo", "sales"), tally_pages=("pl",))) == ["coo", "sales"]
     # a plain USER is not given the finance agents even if the token lists them
     u = Principal("u", "t", "USER", agents=("cfo", "accountant", "hr"), tally_pages=("pl",))
     assert keys(u) == ["hr"]
     assert A.can_use(u, "hr") and not A.can_use(u, "cfo") and not A.can_use(u, "coo")
     assert keys(Principal("u", "t", "ADMIN", agents=(), tally_pages=("pl",))) == []
-    assert keys(Principal("u", "t", "ADMIN", agents=("implementer", "nonsense"), tally_pages=("pl",))) == []
+    assert keys(Principal("u", "t", "ADMIN", agents=("nonsense", "boardroom"), tally_pages=("pl",))) == []
 
 
 def test_accountant_needs_a_tally_page():
@@ -89,7 +89,7 @@ def test_api_agents_and_chat_403_for_non_granted_agent(monkeypatch):
     r = c.post("/api/chat", json={"message": "hi", "agent": "coo"}, headers=H("ADMIN", agents=["cfo", "hr"]))
     assert r.status_code == 403
     no_tally = c.get("/api/agents", headers=H("SUPERADMIN", tally=...)).json()
-    assert "accountant" not in [a["key"] for a in no_tally["agents"]] and len(no_tally["agents"]) == 7
+    assert "accountant" not in [a["key"] for a in no_tally["agents"]] and len(no_tally["agents"]) == 8
 
 
 def test_accountant_409_in_all_companies_mode():

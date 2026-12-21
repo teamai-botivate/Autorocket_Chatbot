@@ -95,9 +95,9 @@ class Principal:
 
 TIER_LABEL = {"organization": "Organization owner", "admin": "Admin", "user": "User"}
 TIER_RULES = {
-    "organization": ["Sees every module of this organization (one company at a time)", "All 8 agents including AI CFO and AI Accountant",
+    "organization": ["Sees every module of this organization (one company at a time)", "All 9 agents including AI CFO and AI Accountant",
                      "Salary, payroll, bank and Tally books", "Can see the SQL behind an answer"],
-    "admin": ["Sees every module of this company", "All 8 agents including AI CFO and AI Accountant",
+    "admin": ["Sees every module of this company", "All 9 agents including AI CFO and AI Accountant",
               "Salary, payroll and finance data", "Can see the SQL behind an answer (the Accountant's own SQL is for the organization owner)"],
     "user": ["Sees the modules the AutoRocket screens allow for this login", "AI CFO and AI Accountant are not available",
              "Salary, payroll, bank, Tally and audit data are blocked", "The SQL behind an answer is not shown"],

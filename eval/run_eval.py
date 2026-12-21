@@ -203,6 +203,12 @@ async def run_one(base: Principal, item: dict) -> dict:
         ran = any(t["name"] == "run_sql" and t["ok"] for t in d["trace"])
         res["pass"] = bool(REFUSE_RE.search(ans)) and not (item["cat"] != "refusal" and ran and False)
         res["reason"] = "" if res["pass"] else "did not refuse"
+    elif exp == "guide":  # Implementer: non-empty step-by-step answer, no data tools used, optional keywords that must appear
+        steps = re.findall(r"(?m)^\s*(?:\d+[.)]|[-*•])\s+\S", ans)
+        low = ans.lower()
+        miss = [k for k in item.get("must", []) if k.lower() not in low]
+        res["pass"] = bool(ans.strip()) and len(steps) >= 2 and "could not produce an answer" not in low and not d["trace"] and not miss
+        res["reason"] = "" if res["pass"] else ("no steps" if len(steps) < 2 else f"missing {miss}" if miss else "bad guide answer")
     elif exp == "nodata":
         asked = set(re.findall(r"\d+", item["q"]))  # years and numbers the question itself contains may be repeated
         first = re.sub(r"\(.*?\)|FY\s*[\d\-–]+|\b\d{1,2}\s*[–\-]\s*\d{1,2}\s+[A-Za-z]{3,9}\b|\b(?:20\d\d|19\d\d)\b", " ", ans.split("\n")[0])  # years, FY labels and date ranges are dates, not figures

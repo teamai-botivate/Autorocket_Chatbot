@@ -184,8 +184,8 @@ def test_access_tiers():
     mk = lambda r: Principal("u", "t", r, "N", "Co")
     assert mk("SUPERADMIN").tier == "organization" and mk("COMPANY").tier == "organization"
     assert mk("ADMIN").tier == "admin" and mk("USER").tier == "user" and mk("whatever").tier == "user"
-    s = access_summary(mk("USER"), 6)
-    assert s["tier_label"] == "User" and any("not available" in r for r in s["rules"]) and s["agents"] == 6
+    s = access_summary(mk("USER"), 7)
+    assert s["tier_label"] == "User" and any("not available" in r for r in s["rules"]) and s["agents"] == 7
 
 
 def test_meta_reports_access_and_voice():
@@ -193,9 +193,9 @@ def test_meta_reports_access_and_voice():
 
     c = TestClient(app)
     j = c.get("/api/meta", headers={"Authorization": "Bearer " + token("USER")}).json()
-    assert j["access"]["tier"] == "user" and j["voice"] is True and j["max_upload_mb"] == 50 and j["access"]["agents"] == 6
+    assert j["access"]["tier"] == "user" and j["voice"] is True and j["max_upload_mb"] == 50 and j["access"]["agents"] == 7
     j = c.get("/api/meta", headers={"Authorization": "Bearer " + token("ADMIN")}).json()
-    assert j["access"]["tier"] == "admin" and j["access"]["agents"] == 8
+    assert j["access"]["tier"] == "admin" and j["access"]["agents"] == 9
     r = c.get("/api/meta", headers={"Authorization": "Bearer " + token("USER")})
     assert "microphone=(self)" in r.headers["Permissions-Policy"]
 

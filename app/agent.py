@@ -16,6 +16,7 @@ from anthropic import AsyncAnthropic
 from . import agents as agents_mod
 from . import appapi
 from . import attach as attach_mod
+from . import guide as guide_mod
 from .config import ROOT, get_settings
 from .db import run_read_only
 from .guard import GuardError, guard
@@ -84,6 +85,11 @@ def _system_text() -> str:
     return (Path(ROOT) / "prompts" / "system.md").read_text(encoding="utf-8")
 
 
+@lru_cache
+def _guide_prompt() -> str:
+    return (Path(ROOT) / "prompts" / "implementer.md").read_text(encoding="utf-8")
+
+
 def _agent_catalog(p: Principal, ag: "agents_mod.AgentDef | None"):
     """Tables this agent may use for THIS role. Some agents (Accountant) allow SQL only for certain roles."""
     if ag and ag.sql_roles is not None and p.role.upper() not in ag.sql_roles:
@@ -91,25 +97,30 @@ def _agent_catalog(p: Principal, ag: "agents_mod.AgentDef | None"):
     return catalog_for(p).restrict(ag.tables if ag else None)
 
 
-def system_blocks(p: Principal, ag: "agents_mod.AgentDef | None" = None, with_screens: bool = False) -> list[dict[str, Any]]:
-    cat = _agent_catalog(p, ag)
-    static = _system_text()
+def system_blocks(p: Principal, ag: "agents_mod.AgentDef | None" = None, with_screens: bool = False, question: str = "", history_text: str = "") -> list[dict[str, Any]]:
+    no_tools = bool(ag and not ag.use_tools)
+    cat = _agent_catalog(p, ag) if not no_tools else None
+    static = _guide_prompt() if no_tools else _system_text()
     if ag:
         static += f"\n\n# You are {ag.name}\n{ag.persona}\nStay within your domain; for questions that belong to another AutoRocket agent say so briefly and answer what you can from your own data."
         if ag.routing:
             static += f"\n{ag.routing}"
-        kt = agents_mod.kpi_text(ag)
+        kt = agents_mod.kpi_text(ag) if not no_tools else ""
         if kt:
             static += "\n\n# Your KPIs and how AutoRocket computes them (use these exact rules so numbers match the screens)\n" + kt
     if with_screens and appapi.registry():
         static += "\n\n# AutoRocket screens catalog (use app_api; same numbers as the app's screens)\n" + appapi.catalog_text(ag.endpoints if ag else None)
-    static += "\n\n# Tables you can use (name — meaning). Use describe_tables for columns.\n" + cat.index_text()
+    if cat is not None:
+        static += "\n\n# Tables you can use (name — meaning). Use describe_tables for columns.\n" + cat.index_text()
     now = dt.datetime.now(ZoneInfo("Asia/Kolkata"))
     company = p.company or "the user's company"
     dynamic = (
         f"Today is {now:%A, %d %B %Y}, {now:%H:%M} India time (IST). "
         f"Signed-in user: {p.name or 'user'} (role: {p.role.lower()}, access level: {p.tier}). Company: {company}."
     )
+    if ag and ag.knowledge:  # routed knowledge goes in the non-cached block so the cached static block stays identical
+        files = guide_mod.route_topics(question, history_text)
+        dynamic += ("\n\nYou have no data tools; answer from the knowledge base only.\n\n# KNOWLEDGE BASE (topics: " + guide_mod.topic_label(files) + ")\n" + guide_mod.knowledge_text(files))
     return [{"type": "text", "text": static, "cache_control": {"type": "ephemeral"}}, {"type": "text", "text": dynamic}]
 
 
@@ -246,9 +257,11 @@ async def run_turn(p: Principal, history: list[dict], message: str, access_token
     else:
         msgs.append({"role": "user", "content": message})
     ag = agents_mod.get_agent(agent_key) or agents_mod.get_agent("super")
-    use_screens = bool(access_token) and bool(appapi.registry()) and (ag is None or ag.endpoints is None or bool(ag.endpoints))
-    tools = TOOLS + (APP_TOOLS if use_screens else [])
-    system = system_blocks(p, ag, use_screens)
+    use_tools = ag is None or ag.use_tools
+    use_screens = use_tools and bool(access_token) and bool(appapi.registry()) and (ag is None or ag.endpoints is None or bool(ag.endpoints))
+    tools = (TOOLS + (APP_TOOLS if use_screens else [])) if use_tools else []
+    recent_user = " ".join(str(h.get("content") or "")[:600] for h in history if h.get("role") != "assistant")[-1800:] if not use_tools else ""
+    system = system_blocks(p, ag, use_screens, message, recent_user)
     usage = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}
     traces: list[dict] = []
     answer_parts: list[str] = []
@@ -257,8 +270,10 @@ async def run_turn(p: Principal, history: list[dict], message: str, access_token
     try:
         for step in range(s.max_tool_steps):
             last = step == s.max_tool_steps - 1
-            kwargs: dict[str, Any] = dict(model=s.model, max_tokens=s.max_tokens, system=system, tools=tools, messages=msgs)
-            if last:
+            kwargs: dict[str, Any] = dict(model=s.model, max_tokens=s.max_tokens, system=system, messages=msgs)
+            if tools:
+                kwargs["tools"] = tools
+            if last and tools:
                 kwargs["tool_choice"] = {"type": "none"}
             _mark_cache(msgs)
             step_text = ""

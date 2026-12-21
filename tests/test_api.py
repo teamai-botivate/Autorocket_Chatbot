@@ -183,7 +183,7 @@ def test_agents_list_and_role_access():
     h = lambda role: {"Authorization": "Bearer " + token(role)}
     admin = [a["key"] for a in c.get("/api/agents", headers=h("ADMIN")).json()["agents"]]
     user = [a["key"] for a in c.get("/api/agents", headers=h("USER")).json()["agents"]]
-    assert len(admin) == 8 and "cfo" in admin and "accountant" in admin
+    assert len(admin) == 9 and "cfo" in admin and "accountant" in admin
     assert "cfo" not in user and "accountant" not in user and "super" in user
     r = c.post("/api/chat", json={"message": "hi", "agent": "cfo"}, headers=h("USER"))
     assert r.status_code == 403
