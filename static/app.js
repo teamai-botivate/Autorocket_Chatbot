@@ -287,9 +287,11 @@ function agentOf(key) { return agents.find((a) => a.key === key); }
 function actBtn(icon, label, fn) { const b = el("button", "act"); b.type = "button"; b.setAttribute("aria-label", label); b.dataset.tip = label; b.innerHTML = ic(icon, 18); if (fn) b.onclick = fn; return b; }
 /* "Basis: ..." is the last paragraph of a figure answer; the chat shows it inside "Why this answer?" instead of under the answer */
 function takeBasis(text) {
-  const t = String(text || "").replace(/\s+$/, ""), i = t.lastIndexOf("\n\n"), last = i >= 0 ? t.slice(i + 2) : t;
-  const m = /^\s*(?:\*\*)?\s*Basis\s*(?:\*\*)?\s*[:\-–]\s*(?:\*\*)?\s*([\s\S]*)$/i.exec(last);
-  return m ? { text: i >= 0 ? t.slice(0, i) : "", basis: m[1].replace(/\*\*/g, "").trim() } : { text: String(text || ""), basis: "" };
+  const raw = String(text || ""), parts = raw.replace(/\s+$/, "").split(/\n{2,}/), head = /^\s*(?:\*\*)?\s*Basis\s*(?:\*\*)?\s*[:\-\u2013]/i;
+  let at = -1; for (let k = parts.length - 1; k >= 0; k--) if (head.test(parts[k])) { at = k; break; } /* the Basis paragraph, wherever it is (a closing question may follow it) */
+  if (at < 0) return { text: raw, basis: "" };
+  const m = /^\s*(?:\*\*)?\s*Basis\s*(?:\*\*)?\s*[:\-\u2013]\s*(?:\*\*)?\s*([\s\S]*)$/i.exec(parts[at]);
+  return { text: parts.filter((_, k) => k !== at).join("\n\n"), basis: m[1].replace(/\*\*/g, "").trim() };
 }
 async function copyAnswer(m, btn) {
   const text = splitBlocks(m.content).text.trim(); let ok = false;

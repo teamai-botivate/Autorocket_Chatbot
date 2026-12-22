@@ -30,6 +30,8 @@ def test_basis_is_taken_out_of_the_answer_text():
     assert r == {"text": "Answer only.", "basis": ""}
     r = _take_basis("Basis: only a basis")  # a partial / basis-only message while streaming
     assert r["text"] == "" and r["basis"] == "only a basis"
+    r = _take_basis("Today has 1 record.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nBasis: rows dated today with a selfie.\n\nDo you want a different date?")  # a closing question after Basis
+    assert r["basis"] == "rows dated today with a selfie." and r["text"].endswith("Do you want a different date?") and "Basis" not in r["text"]
     r = _take_basis("The basis of the plan is simple.\n\nSecond paragraph.")  # the word inside normal text is not a Basis line
     assert r["basis"] == "" and "Second paragraph." in r["text"]
 

@@ -348,4 +348,4 @@ a.selfie{display:inline-flex;align-items:center;gap:8px;text-decoration:none}
 a.selfie img{width:56px;height:56px;object-fit:cover;border-radius:12px;border:1px solid var(--line);background:var(--chip);box-shadow:0 4px 12px -6px rgba(0,0,0,.35);transition:transform .2s}
 a.selfie:hover img{transform:scale(1.05)}
 a.selfie span{font-size:12.5px;color:var(--muted)}
-.bubble td a.selfie{white-space:nowrap}
+.bubble td a.selfie{white-space:nowrap}.bubble td a.selfie span{display:none}

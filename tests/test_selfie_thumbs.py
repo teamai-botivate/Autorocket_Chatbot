@@ -43,3 +43,8 @@ def test_csp_allows_images_only_from_the_trusted_bucket(monkeypatch):
     img = [d for d in c.get("/health").headers["Content-Security-Policy"].split(";") if d.strip().startswith("img-src")][0]
     assert "https://cdn.example.com" in img and "bad" not in img and "path" not in img
     get_settings.cache_clear()
+
+
+def test_selfie_caption_is_hidden_inside_tables_so_it_cannot_overlap_the_next_column():
+    css = TestClient(__import__("app.main", fromlist=["app"]).app).get("/style.css").text
+    assert ".bubble td a.selfie span{display:none}" in css
