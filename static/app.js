@@ -144,11 +144,17 @@ async function getSession() {
   company = j.company || "";
   return j.token;
 }
+/* Not signed in (no token, expired token, demo login off): ONE clear screen instead of an empty chat */
+function showSignin(msg) {
+  $("signinP").textContent = msg || "This assistant opens from inside AutoRocket, so it knows who you are and shows only what you are allowed to see.";
+  $("signinT").textContent = /expired/i.test(msg || "") ? "Your session has expired" : /signed out/i.test(msg || "") ? "You have been signed out" : "Please sign in from AutoRocket";
+  $("signin").hidden = false; $("modelTag").textContent = "Not signed in"; const pill = document.querySelector(".status-pill"); if (pill) pill.hidden = true;
+}
 async function boot() {
   normalizeUrl(); dropQuestion();
   try {
     token = await getSession();
-    $("gate").hidden = true; $("status").textContent = ""; const sb = $("subtitle"); if (sb.dataset.orig) sb.textContent = sb.dataset.orig;
+    $("signin").hidden = true; $("gate").hidden = true; $("status").textContent = ""; const sb = $("subtitle"); if (sb.dataset.orig) sb.textContent = sb.dataset.orig;
     const m = await (await fetch("/api/meta", { headers: { Authorization: "Bearer " + token } })).json().catch(() => ({}));
     meta = m || {}; if (!company && m.company) company = m.company;
     $("modelTag").textContent = "Live data · read-only"; $("who").title = (m.name || "") + (m.access ? " · " + m.access.tier_label : m.role ? " · " + String(m.role).toLowerCase() : "") + (multiInfo(meta).multi ? " · " + multiInfo(meta).label : company ? " · " + company : ""); applyMulti(); renderUser();
@@ -160,7 +166,7 @@ async function boot() {
     if (pendingQ && agentKey && !busy) { const q = pendingQ; pendingQ = ""; $("input").value = q; autosize(); send().catch((er) => { $("status").textContent = er.message; setBusy(false); }); } else pendingQ = "";
   } catch (e) {
     if (e.needKey) { $("gate").hidden = false; if ($("keyIn").value) $("keyErr").textContent = "Wrong access key"; }
-    else $("status").textContent = e.message;
+    else { $("status").textContent = e.message; if (!token) showSignin(e.message); }
   }
 }
 function claims() { return parseJwt(token); }
@@ -622,7 +628,7 @@ function signOutLocal() {
   renderAgentNav(); renderHome(); route();
   const sub = $("subtitle"); if (!sub.dataset.orig) sub.dataset.orig = sub.textContent;
   sub.textContent = "You have been signed out. Open AI Chat again from AutoRocket."; sub.hidden = false;
-  $("status").textContent = sub.textContent;
+  $("status").textContent = sub.textContent; showSignin(sub.textContent);
 }
 window.addEventListener("message", (e) => {
   if (!e.data || e.data.type !== "autorocket:logout") return;

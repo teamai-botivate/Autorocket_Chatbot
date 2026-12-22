@@ -61,3 +61,13 @@ def test_first_question_from_the_os_page_is_taken_once_and_removed_from_the_url(
     assert "<" in json.loads(run("?q=%3Cb%3Ex")) and True  # it stays plain text: it is put in the textarea and sent as a normal question
     boot = js[js.index("async function boot()"): js.index("async function boot()") + 3000]
     assert "dropQuestion()" in boot and "pendingQ && agentKey && !busy" in boot and 'pendingQ = ""' in boot  # sent once, only after sign-in and agent selection
+
+
+def test_not_signed_in_shows_one_clear_screen():
+    from app.main import app
+
+    c = TestClient(app)
+    html, js = c.get("/").text, c.get("/app.js").text
+    assert 'id="signin"' in html and "Please sign in from AutoRocket" in html and 'href="https://autorocket.in/ai-boardroom"' in html
+    assert "function showSignin" in js and "if (!token) showSignin(e.message)" in js and 'signin").hidden = true' in js  # shown on a failed sign-in, hidden after a good one
+    assert "showSignin(sub.textContent)" in js  # also after the OS logout message
