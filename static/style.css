@@ -310,3 +310,8 @@ button.primary{min-height:44px;padding:0 20px;border-radius:999px;color:#fff;fon
 .consulted .cc{display:inline-flex;align-items:center;gap:6px;padding:3px 10px 3px 4px;border-radius:999px;background:var(--chip);color:var(--chip-text);font-weight:600}
 .consulted .cct{width:20px;height:20px;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;color:#fff;background:linear-gradient(135deg,var(--c1,#4f46e5),var(--c2,#7c3aed))}
 .consulted .cct svg{width:12px;height:12px}
+
+/* delete: first click arms the button ("Delete?"), second click deletes */
+.conv .del.arm{opacity:1;width:auto;padding:0 10px;gap:4px;background:var(--bad-bg);color:var(--bad);box-shadow:inset 0 0 0 1px var(--bad-line)}
+.conv .del.arm::after{content:"Delete?";font-size:12px;font-weight:700}
+.conv:has(.del.arm) .ctext{padding-right:78px}

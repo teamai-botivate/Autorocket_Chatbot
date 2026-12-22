@@ -343,7 +343,9 @@ function renderConvs() {
     const ag = agentOf(c.agent || "super") || { name: "Agent", icon: "💬", color: "#667085" }, ic1 = tileFor(el("span", "cagent"), c.agent || "super", ag, 18); ic1.title = ag.name;
     const tx = el("div", "ctext"), cl = el("span", "cl"); cl.append(ag.name + " · " + relTime(c.ts)); tx.append(el("span", "t", c.title || "New chat"), cl); row.append(ic1, tx);
     del.type = "button"; del.title = "Delete"; del.setAttribute("aria-label", "Delete chat"); del.innerHTML = ic("x", 16);
-    del.onclick = (e) => { e.stopPropagation(); if (!confirm("Delete this chat?")) return; convs = convs.filter((x) => x.id !== c.id); if (current && current.id === c.id) current = null; save(); renderConvs(); renderMessages(); };
+    /* two-step delete inside the row: a native browser confirm dialog is blocked in the OS popup (iframe sandbox without allow-modals) and would silently do nothing */
+    let armTimer = null;
+    del.onclick = (e) => { e.stopPropagation(); if (!del.classList.contains("arm")) { del.classList.add("arm"); del.title = "Click again to delete"; del.setAttribute("aria-label", "Click again to delete this chat"); armTimer = setTimeout(() => { del.classList.remove("arm"); del.title = "Delete"; del.setAttribute("aria-label", "Delete chat"); }, 4000); return; } clearTimeout(armTimer); convs = convs.filter((x) => x.id !== c.id); if (current && current.id === c.id) current = null; save(); renderConvs(); renderMessages(); };
     row.onclick = () => { if (busy) return; if (location.hash !== "#/agent/" + (c.agent || "super")) { pendingConv = c.id; location.hash = "#/agent/" + (c.agent || "super"); return; } current = c; $("chatTitle").textContent = (agentOf(agentKey) || {}).name || "Chat"; closeNav(); renderConvs(); renderMessages(); };
     row.append(del); box.append(row);
   });

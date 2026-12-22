@@ -35,3 +35,11 @@ def test_agent_names_stay_visible_unless_the_window_is_tiny():
     for m in re.finditer(r"@media\(max-height:(\d+)px\)\{(.*?)\}\}?", css):
         if ".arow .txt{display:none}" in m.group(0):
             assert int(m.group(1)) <= 520, m.group(1)
+
+
+def test_chat_delete_does_not_use_a_native_dialog():
+    """confirm() is blocked inside the OS iframe (sandbox without allow-modals): the old delete button silently did nothing."""
+    js = _js()
+    assert "confirm(" not in js and "alert(" not in js and "prompt(" not in js
+    body = js[js.index("function renderConvs()"): js.index("function newChat()")]
+    assert 'classList.contains("arm")' in body and "setTimeout" in body  # first click arms, second click deletes, auto-disarm after 4 s
