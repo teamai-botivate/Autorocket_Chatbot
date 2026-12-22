@@ -92,8 +92,13 @@ function claims() { return parseJwt(token); }
 
 /* ---------- safe markdown ---------- */
 function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+function link(url, text) { return '<a href="' + url.replace(/"/g, "%22").replace(/'/g, "%27") + '" target="_blank" rel="noopener noreferrer">' + text + "</a>"; }
 function inline(s) {
-  return esc(s).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<i>$2</i>");
+  const keep = [], hold = (h) => "\u0000" + (keep.push(h) - 1) + "\u0000";
+  const t = esc(s)
+    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (m, txt, url) => hold(link(url, txt)))
+    .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, (m, pre, url) => pre + hold(link(url, url.length > 48 ? url.slice(0, 45) + "…" : url)));
+  return t.replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<i>$2</i>").replace(/\u0000(\d+)\u0000/g, (m, i) => keep[+i]);
 }
 function md(src) {
   const lines = String(src || "").replace(/\r/g, "").split("\n");
@@ -105,7 +110,7 @@ function md(src) {
       const row = (r) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
       const head = row(l); i += 2; const body = [];
       while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) body.push(row(lines[i++]));
-      out += "<table><thead><tr>" + head.map((c) => "<th>" + inline(c) + "</th>").join("") + "</tr></thead><tbody>" + body.map((r) => "<tr>" + r.map((c) => "<td>" + inline(c) + "</td>").join("") + "</tr>").join("") + "</tbody></table>";
+      out += '<div class="tablewrap"><table><thead><tr>' + head.map((c) => "<th>" + inline(c) + "</th>").join("") + "</tr></thead><tbody>" + body.map((r) => "<tr>" + r.map((c) => "<td>" + inline(c) + "</td>").join("") + "</tr>").join("") + "</tbody></table></div>";
       continue;
     }
     if (/^\s*([-*]|\d+\.)\s+/.test(l)) {

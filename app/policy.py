@@ -36,7 +36,7 @@ USER_BLOCKED_TABLE_RE = re.compile(
 BLOCKED_COLUMN_RE = re.compile(r"(password|passwd|secret|token|apikey|api_key|otp|hash|privatekey|credential|webhookurl|refresh)", re.I)
 
 # Extra personal/financial identity columns hidden from non-admin users.
-USER_BLOCKED_COLUMN_RE = re.compile(r"(aadhaar|aadhar|pannumber|panno|bankaccount|accountnumber|ifsc|salary|ctc|gross|netpay|wage)", re.I)
+USER_BLOCKED_COLUMN_RE = re.compile(r"(aadhaar|aadhar|pannumber|panno|bankaccount|accountnumber|ifsc|salary|ctc|gross|netpay|wage|checkinphoto|checkoutphoto|selfie)", re.I)
 
 # Only these table-valued functions may appear in FROM.
 ALLOWED_TABLE_FUNCS = {"generate_series"}
