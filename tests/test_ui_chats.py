@@ -13,7 +13,7 @@ def test_chat_list_is_not_filtered_by_agent_and_shows_the_agent():
     start = js.index("function renderConvs()")
     body = js[start: js.index("function newChat()")]
     assert "agentKey" not in body.split("convs.filter(")[1].split(".forEach")[0]  # no per-agent filter any more
-    assert 'el("span", "cl", ag.name)' in body and '"cagent"' in body  # agent icon + agent name on every row
+    assert '"cl"' in body and "ag.name" in body and '"cagent"' in body and "relTime(c.ts)" in body  # agent icon + agent name (+ time) on every row
     assert "agentOf(c.agent" in body and "includes(q)" in body  # search also matches the agent name
     assert "pendingConv = c.id" in body  # opening a chat of another agent switches to that agent
 

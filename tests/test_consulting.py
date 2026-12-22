@@ -66,3 +66,13 @@ def test_department_agents_do_not_emit_consulting(monkeypatch):
     hr_ep = sorted(agents_mod.get_agent("hr").endpoints)[0]
     evs = _run(TestClient(app), "hr", monkeypatch, {"endpoint": hr_ep})
     assert "consulting" not in [e["type"] for e in evs] and evs[-1]["meta"]["consulted"] == []
+
+
+def test_ui_shows_who_the_super_agent_asks():
+    from app.main import app
+
+    c = TestClient(app)
+    js, css = c.get("/app.js").text, c.get("/style.css").text
+    assert 'ev.type === "consulting"' in js and '"Asking "' in js  # typing stage line
+    assert 'el("span", "cl-t", "Consulted:")' in js and "m.meta.consulted" in js  # chips under the answer
+    assert ".consulted .cc" in css

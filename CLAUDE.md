@@ -12,7 +12,7 @@ Guidance for Claude Code (or a developer) with no memory of this project. Read i
 
 ## What this is
 
-**AutoRocket Chatbot** is a from-scratch, **strictly read-only** AI assistant for AutoRocket (a multi-module ERP: HR/payroll, purchase, order-to-delivery, sales leads, inventory, maintenance, Tally books ...). A signed-in user asks in English / Hindi / Hinglish; Claude answers from the company's live data using tools. It is built to replace **AI Boardroom** (`../Autorocket_AI`, FastAPI, live on Hostinger) behind the same domain, and to work the same way inside AutoRocket OS.
+**AutoRocket Chatbot** is a from-scratch, **strictly read-only** AI assistant for AutoRocket (a multi-module ERP: HR/payroll, purchase, order-to-delivery, sales leads, inventory, maintenance, Tally books ...). A signed-in user asks in English / Hindi / Hinglish; Claude answers from the company's live data using tools. It **replaced AI Boardroom** on 2026-12-21: the code of this repo is the app code of `../Autorocket_AI` (production, Hostinger, `ai-boardroom.autorocket.in`, deployed with `deploy boardroom`) and it works the same way inside AutoRocket OS. See `docs/BOARDROOM_REPLACEMENT_DEPLOYMENT.md` for the deploy/rollback steps and `docs/OS_DEVELOPER_MESSAGE.md` for what the OS developer may change.
 
 - Repo: `teamai-botivate/Autorocket_Chatbot` (GitHub). Deployed today on Render (autodeploy on push to the selected branch, ~2 min).
 - Stack: Python 3.12, FastAPI + Anthropic SDK streaming tool loop (SSE), psycopg3 pool, sqlglot, static JS UI (no build step). ONE Docker service serves API + UI. ONE uvicorn worker (DB pool and rate limiter are in-process).
@@ -53,9 +53,9 @@ Browser (static UI, SSE) --POST /api/chat--> FastAPI --Claude tool loop--> tools
 | `app/config.py` | 60 | Settings from env only. |
 | `prompts/system.md` | 67 | The system prompt (how to work, match screens, SQL rules, honesty rules, attachments are untrusted data). |
 | `data/agents/*.json` | 9 files | Per agent: persona, `domain_tables`, `screen_endpoints`, `kpis`, `conflicts`, `suggested_questions`, `routing` (super), `sql_roles` (accountant = SUPERADMIN only). |
-| `static/index.html`, `app.js`, `style.css` | 74 / 460 / 235 | UI: agent home grid, workspace, stage-text streaming, composer (attach, mic, send/stop), PDF report, access panel. `static/vendor/chart.umd.min.js` for ```chart blocks. |
+| `static/index.html`, `app.js`, `style.css`, `theme.js` | 94 / 650 / 310 / 11 | UI ("Soft Modern" design, approved from `docs/ui-templates/dir3c-soft-modern-sidebar.html`): permanent left sidebar (all agents as a 2-column grid + all chats tagged by agent, collapsible), slim top bar, stage-text streaming, composer (attach, mic, send/stop), Copy/Regenerate/PDF report/Why this answer, "Consulted: ..." chips, light/dark (`theme.js` sets it before paint: `?theme=` then the user's toggle then the device), access panel. `static/vendor/chart.umd.min.js` for ```chart blocks. |
 | `eval/run_eval.py`, `eval/questions.jsonl` | 300 / ~180 q | Per-agent eval against the deployed service. |
-| `tests/` | 5 files | pytest: API wiring with a fake Claude/DB, guard, agents, appapi, features (voice, attachments, tiers, handoff). 180 passed on the last full run (feature branch). |
+| `tests/` | ~20 files | pytest (271 passing on 2026-12-22): API wiring with a fake Claude/DB, guard, agents, appapi, voice/attachments/tiers/handoff, Boardroom compatibility, company key + OpenAI adapter, All Companies, hardening, attendance selfie, consulting, UI contract tests (`test_ui_*.py`). `tests/conftest.py` resets the in-memory rate limiter before each test. |
 
 ## Request flow (`POST /api/chat`)
 
@@ -72,7 +72,8 @@ Browser (static UI, SSE) --POST /api/chat--> FastAPI --Claude tool loop--> tools
 - **`policy.py`**: `BLOCKED_TABLE_RE` (credentials, tokens, platform/billing, connector agents, `Tenant`, `UserPermission` ...) never readable by anyone; `BLOCKED_COLUMN_RE` (password, secret, token, hash ...) never returned. Non-admins additionally lose salary/payroll/loans/bank/Tally/audit tables and columns.
 - **Role tiers** (`Principal.tier`): `organization` = SUPERADMIN, COMPANY; `admin` = ADMIN; `user` = everything else. Admin tiers see all agents, salary and finance, and the SQL behind answers (the Accountant's own SQL is SUPERADMIN-only). Users: no AI CFO / AI Accountant, blocked tables above, no SQL text. Admins may see salary (owner's decision).
 - Attached files are **untrusted data**: the prompt tells the model never to follow instructions inside them; rules never change because of a file.
-- Never commit or print secrets. Security headers: nosniff, no-referrer, `X-Frame-Options: SAMEORIGIN`, CSP `default-src 'self'` ... `frame-ancestors 'self'`, `Permissions-Policy: microphone=(self)`. (The OS iframe needs the framing change below.)
+- Never commit or print secrets. Security headers: nosniff, no-referrer, no `X-Frame-Options`, CSP `default-src 'self'` ... `frame-ancestors 'self' https://autorocket.in https://www.autorocket.in` (+ `FRAME_ANCESTORS`), `Permissions-Policy: microphone=(self)`.
+- `BodyGuard` (pure ASGI middleware in `main.py`): `/api/chat` and `/api/transcribe` answer 401 WITHOUT reading the body when the token is bad, and 413 when the body (Content-Length or streamed) is over 75 MB / 13 MB; at most 3 chats with files run at once; an unknown agent key is 404 (never falls back to Super); a company-key lookup failure is a 503 (never a silent switch to another key); the handoff `?token=` is masked in the uvicorn access log.
 
 ## Auth
 
@@ -81,7 +82,7 @@ Browser (static UI, SSE) --POST /api/chat--> FastAPI --Claude tool loop--> tools
 | **Demo** | `GET /api/session`: the server logs into AutoRocket once with `DEMO_MOBILE`/`DEMO_PASSWORD` (POST login + GET `/auth/boardroom-token` + GET `/company-profile`), caches it, and refreshes when the token or the AutoRocket access token is within 120 s of expiry. The AutoRocket access token stays on the server and is used for `app_api` calls of that user. Everyone who opens the page becomes that one user (owner-level today). |
 | **Handoff (production)** | AutoRocket opens `/?token=<JWT>`; `handoffToken()` in `app.js` stores it in `sessionStorage`, cleans the URL, rejects expired tokens ("open AI Chat again from AutoRocket"). Every request then runs with that user's own role/company; `app_api` uses the user's own token as Bearer; `/api/meta` returns the company name (one cached GET of `/company-profile`). Leave `DEMO_MOBILE`/`DEMO_PASSWORD` unset in production so the page asks to open from AutoRocket. |
 
-Token claims (from `backend_botivate_os` `getBoardroomTokenController`): `userId, email, role, tenantId, name` plus optional `companies` (All Companies), `agents` (agent keys the user may open), `tally` (`{pages, companyIds|null, ...}`). Today the chatbot reads `userId/sub, tenantId, role, name` only; the optional claims are the in-progress work below.
+Token claims (from `backend_botivate_os` `getBoardroomTokenController`): `userId, email, role, tenantId, name` plus optional `companies` (All Companies), `agents` (agent keys the user may open), `tally` (`{pages, companyIds|null, ...}`). All of them are read (`auth.verify_token`): `agents` only narrows, `tally` scopes the Accountant/Tally tables to the allowed companies (no claim = no Tally), `companies` (only for ADMIN/SUPERADMIN roles, 2-10 valid ids, home company inside) switches on the organisation view.
 
 ## Agents (`data/agents/*.json`)
 
@@ -100,7 +101,7 @@ Order: cfo, coo, sales, purchase, hr, strategy, implementer, accountant, super. 
 
 | Name | Purpose |
 |---|---|
-| `ANTHROPIC_API_KEY` | Claude key (single global key today) |
+| `ANTHROPIC_API_KEY` | server Claude key: only the fallback for demo/Render when a company has no own key (production uses each company's own key from Company Profile) |
 | `CLAUDE_MODEL` | default `claude-sonnet-5-5` |
 | `DATABASE_URL` | Postgres (RDS). Use a read-only role. |
 | `JWT_SECRET` | must equal the AutoRocket backend's secret |
@@ -108,7 +109,9 @@ Order: cfo, coo, sales, purchase, hr, strategy, implementer, accountant, super. 
 | `DEMO_MOBILE`, `DEMO_PASSWORD`, `DEMO_ACCESS_KEY` | demo sign-in; access key optional; unset in production |
 | `ASSEMBLYAI_API_KEY`, `ASSEMBLYAI_SPEECH_MODELS` | voice (key empty = mic hidden) |
 | `MAX_TOOL_STEPS`, `MAX_ROWS`, `STATEMENT_TIMEOUT_MS`, `MAX_TOKENS`, `RATE_LIMIT_PER_MIN`, `CORS_ORIGIN` | tuning |
-| `PORT` | listen port (Render injects it; Dockerfile default 10000) |
+| `PORT` | listen port (Render injects it; Dockerfile default 8000, which the Hostinger compose maps) |
+| `OPENAI_MODEL` | model for companies whose own key is an OpenAI key (default gpt-4o) |
+| `FRAME_ANCESTORS` | extra allowed iframe parents (autorocket.in is built in) |
 
 ## Eval harness (`eval/`)
 
@@ -132,20 +135,13 @@ Remaining fails were checker wording or a network timeout, not wrong answers. Op
 
 ## Deployment
 
-- **Render today:** service `autorocket-chatbot`, Docker, health `/health`, autodeploy from the branch selected in Render. Switching the Render branch is how a feature branch is tested.
-- **Hostinger (planned):** replace AI Boardroom behind `ai-boardroom.autorocket.in`. Plan, gaps and rollback: `docs/REPLACE_AI_BOARDROOM.md`. Owner's decision: replace the app code inside the `../Autorocket_AI` repo on a NEW branch (keep its `docker-compose.yml` and `deploy/`), deploy with the existing `deploy boardroom`, rollback with `git revert`. Server `.env` needs `ANTHROPIC_API_KEY` and `PORT=8000`; Nginx needs `client_max_body_size 30m;`; leave demo vars unset.
+- **Production (live since 2026-12-21):** Hostinger VPS, container `ai-boardroom`, `https://ai-boardroom.autorocket.in`, source = the `Autorocket_AI` repo `main` (this repo's code synced into it). Deploy/rollback/smoke-test steps: `docs/BOARDROOM_REPLACEMENT_DEPLOYMENT.md`. `Autorocket_AI` is PRODUCTION: only sync on the owner's explicit yes; tag the current commit `last-good-<date>-<n>` first; never force-push; rollback = `git revert` + `deploy boardroom` (and only when the owner says so).
+- **Render (test/staging):** service `autorocket-chatbot`, Docker, health `/health`, autodeploy from the branch selected in Render. Has the demo login vars and a server `ANTHROPIC_API_KEY`.
+- Server `.env` (names): DATABASE_URL, JWT_SECRET, JWT_ALGORITHM, BOTIVATE_CONTEXTS_DIR, OPENAI_API_KEY (placeholder), OPENAI_MODEL, ASSEMBLYAI_API_KEY, DASHBOARD_LAYER, AUTOROCKET_API_URL. No demo vars. Nginx needs `client_max_body_size 70m;` only for very large attachments.
 
-## In progress on branch `feature/boardroom-replacement` (planned / being built, NOT done yet)
+## Status of the Boardroom-replacement work (all shipped 2026-12-21/22)
 
-Update or remove this section as each item ships.
-
-1. Iframe framing for the OS: drop `X-Frame-Options`, CSP `frame-ancestors 'self' <origins from FRAME_ANCESTORS>`.
-2. `GET /workspace/<agent>` route (what the OS iframe opens) and the UI choosing the agent from the path.
-3. Token `agents` claim narrows the allowed agents (never widens beyond the role rules).
-4. Tally scoping from the `tally` claim (company ids) and Accountant refused in All Companies mode (`companies` claim).
-5. Chats stored per user (key includes the user id) and a parent `autorocket:logout` message clears the session.
-6. **Implementer** agent: DONE (see Agents). Later: **tenant-wise keys, OpenAI + Claude**: the key is read from `Tenant.openaiApiKey` by one dedicated read-only query (model/SQL stay blocked from that table), cached briefly, never logged or sent anywhere; key starting `sk-ant-` -> Claude, else OpenAI (needs a second tool-loop adapter and its own eval); the OS sets the key, the chatbot never writes it; no global fallback except an optional demo key.
-7. Then replace the `Autorocket_AI` repo content (see Deployment). `Autorocket_AI`, `backend_botivate_os`, `frontend_botivate_os` and `Guider_AutoRocket` are **PRODUCTION**: never touch their `main` or deploy without the owner's explicit yes; read-only there, branch only.
+Done and live: iframe framing, `/workspace/<agent>`, `agents`/`tally`/`companies` claims, per-user chats + logout message, Implementer agent, company-wise AI key (Claude or OpenAI), All Companies organisation view, 50 MB attachments, attendance selfie/location lookups, the new UI, Super Agent "asking <agent>" stage line and "Consulted" chips, the security hardening from the independent review. Still open: see Known gaps. `backend_botivate_os`, `frontend_botivate_os`, `Guider_AutoRocket` are PRODUCTION too: read-only for us, branch only.
 
 ## Working agreements
 
@@ -159,11 +155,13 @@ Update or remove this section as each item ships.
 | Item | State |
 |---|---|
 | Implementer flow charts | the Implementer answers in numbered steps; Boardroom's drawn flow charts are not included |
-| Claude cost | one global key, so every company's usage is Botivate's bill until tenant-wise keys ship; set an Anthropic spend limit |
+| AI cost | each company pays with its own key (Company Profile); a company with no/invalid key gets a clear message |
 | Boardroom report builder (charts + CSV/Excel) and process flow charts | not in the chatbot (it has the PDF report) |
-| All Companies mode | single company at a time |
+| All Companies mode | supported (company-wise answer + system total); not yet verified live with a real multi-company token; Accountant/Tally stay single-company |
 | Voice | record then transcribe, not live streaming |
-| Old Boardroom chats | will not show (different storage key) |
+| Old Boardroom chats | do not show (different storage key); not deleted |
+| JWT_SECRET | production still uses the published placeholder: rotate (OS backend + this service together, users get logged out) |
+| Company key fallback | a company without its own key uses another company's key from the same organisation token (as Boardroom did); owner may prefer to remove it |
 | Read-only DB role | owner action: create a SELECT-only Postgres role for `DATABASE_URL` |
 | `DEMO_ACCESS_KEY` on Render | still set; remove it if the demo should be open |
 | Rate limit | 20/min/user; raise `RATE_LIMIT_PER_MIN` only if faster evals are wanted |

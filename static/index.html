@@ -1,59 +1,78 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
 <title>AutoRocket AI Agent Service</title>
+<script src="/theme.js"></script>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <div id="app" class="app-shell">
-  <aside id="sidebar" class="sidebar">
-    <a class="brand" href="#/" id="brandLink">
-      <div class="brand-mark">A</div>
-      <div><div class="brand-title">AUTOROCKET</div><div class="brand-subtitle">AI Agent Service</div></div>
-    </a>
-    <div class="nav-label">Department Agents</div>
-    <nav id="agentNav"></nav>
-    <div id="chatsBox" hidden>
-      <div class="nav-label">Chats</div>
-      <button id="newBtn" class="primary newchat" type="button">+ New chat</button>
-      <input id="search" placeholder="Search chats…" autocomplete="off">
-      <div id="convList"></div>
+  <aside id="sidebar" class="sidebar" aria-label="Agents and chats">
+    <div class="side-h">
+      <a class="brand" href="#/" id="brandLink">
+        <span class="brand-mark">A</span>
+        <span class="brand-text"><b class="brand-title">AUTOROCKET</b><small class="brand-subtitle">AI Agent Service</small></span>
+      </a>
+      <button type="button" class="icon-btn collapse" id="collapseBtn" aria-label="Collapse sidebar" aria-expanded="true"></button>
+      <button type="button" class="icon-btn side-close" id="sideClose" aria-label="Close menu"></button>
     </div>
-    <button id="who" class="who whobtn" type="button" title="Your access level"></button>
+    <button id="newBtn" class="newchat" type="button"><span class="ni" aria-hidden="true"></span><span class="txt">New chat</span></button>
+    <div class="side-sec agents-sec">
+      <div class="sec-t"><span class="txt">Agents</span></div>
+      <nav id="agentNav" class="agents" aria-label="AI agents"></nav>
+    </div>
+    <div id="chatsBox" class="side-sec chats" hidden>
+      <div class="sec-t"><span class="txt">Chats</span><b class="cnt" id="chatCount"></b></div>
+      <label class="dsearch"><span class="si" aria-hidden="true"></span><input id="search" type="search" placeholder="Search chats or agents…" autocomplete="off" aria-label="Search chats or agents"></label>
+      <div id="convList" class="dlist"></div>
+    </div>
+    <div class="side-foot">
+      <button id="who" class="usercard" type="button" title="Your access level">
+        <span class="avatar-u" id="whoAv" aria-hidden="true"></span>
+        <span class="txt"><b id="whoName"></b><small id="whoTier"></small><small id="whoCo"></small></span>
+      </button>
+      <button id="themeBtn" class="icon-btn" type="button" aria-label="Switch to dark theme" title="Switch theme"></button>
+    </div>
   </aside>
   <main id="main" class="main">
     <header id="topbar" class="topbar">
-      <button id="menuBtn" class="sidebar-toggle" aria-label="Menu" type="button">&#9776;</button>
+      <button id="menuBtn" class="icon-btn sidebar-toggle" aria-label="Open agents and chats" type="button"></button>
+      <span class="av" id="topAv" aria-hidden="true"></span>
       <div class="titles">
-        <div class="eyebrow" id="eyebrow">Manufacturing AI Command Center</div>
-        <h1 id="chatTitle">Choose an AutoRocket AI department advisor</h1>
-        <p class="subtle" id="subtitle">Pick an agent and ask anything. Answers come from your live AutoRocket data (read-only) and match what the AutoRocket screens show.</p>
+        <div class="eyebrow" id="eyebrow" hidden>AI Agent Workspace</div>
+        <h1 id="chatTitle">AutoRocket AI</h1>
+        <p class="subtle" id="subtitle" data-orig="Choose an agent to get started.">Choose an agent to get started.</p>
       </div>
-      <div class="org-pill" id="orgPill" hidden><span class="ico" aria-hidden="true">&#127970;</span><span id="orgTag"></span></div>
-      <div class="status-pill"><span class="dot"></span><span id="modelTag">Connecting…</span></div>
+      <span class="grow"></span>
+      <div class="co-chip all org-pill" id="orgPill" hidden><span class="ico" aria-hidden="true"></span><span id="orgTag"></span></div>
+      <div class="co-chip" id="coChip" title="Live data · read-only"><i class="live-dot" aria-hidden="true"></i><span id="coName"></span><span id="modelTag" class="sr">Live data · read-only</span></div>
+      <button id="pdfChatBtn" type="button" class="top-btn" title="Download this chat as a PDF report" aria-label="Download this chat as a PDF report" hidden><span class="pi" aria-hidden="true"></span><span>Chat PDF</span></button>
     </header>
 
     <section id="home" class="section">
-      <div class="section-heading"><h2>AI Agent Workspaces</h2></div>
+      <div class="section-heading"><h2 id="homeHi">AI Agent Workspaces</h2><p class="subtle">Your AI team reads your live AutoRocket data (read-only) and shows where each number comes from.</p></div>
       <div id="agentGrid" class="advisor-grid"></div>
     </section>
 
     <section id="workspace" hidden>
-      <div class="wtools"><button id="pdfChatBtn" type="button" class="ghost" title="Download this chat as a PDF report">&#11015; Chat PDF</button></div>
-      <div id="messages"></div>
-      <div id="status"></div>
+      <div id="messages" aria-live="polite"></div>
+      <div id="status" role="status"></div>
       <form id="composer">
-        <div id="chips" class="chips" hidden></div>
-        <div class="row">
-          <button id="attachBtn" type="button" class="icon" title="Attach a file (PDF, image, Excel, CSV, text)" aria-label="Attach a file">&#128206;</button>
-          <input id="fileIn" type="file" multiple hidden accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.xlsx,.xlsm,.csv,.tsv,.txt,.md,.json">
-          <textarea id="input" rows="1" maxlength="4000" placeholder="Ask anything about your business data…"></textarea>
-          <button id="micBtn" type="button" class="icon" title="Speak your question" aria-label="Speak your question" hidden>&#127908;</button>
-          <button id="sendBtn" class="primary" type="submit">Send</button>
-          <button id="stopBtn" type="button" hidden>Stop</button>
-        </div>
+        <div class="composer"><div class="c-in">
+          <div id="chips" class="chips pend" hidden></div>
+          <div class="field">
+            <button id="attachBtn" type="button" class="icon-btn" title="Attach a file (PDF, image, Excel, CSV, text)" aria-label="Attach a file"></button>
+            <input id="fileIn" type="file" multiple hidden accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.xlsx,.xlsm,.csv,.tsv,.txt,.md,.json">
+            <textarea id="input" rows="1" maxlength="4000" placeholder="Ask anything about your business data…" aria-label="Message"></textarea>
+            <button id="micBtn" type="button" class="icon-btn mic" title="Speak your question" aria-label="Speak your question" hidden></button>
+            <button id="sendBtn" class="send" type="submit" aria-label="Send message"></button>
+            <button id="stopBtn" class="send stop" type="button" aria-label="Stop" title="Stop" hidden></button>
+          </div>
+        </div></div>
+        <p class="foot">AI can make mistakes. Check important figures on the AutoRocket screen. Read-only: nothing is changed.</p>
       </form>
     </section>
   </main>

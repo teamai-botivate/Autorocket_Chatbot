@@ -13,6 +13,67 @@ const SUGGESTIONS = [
 ];
 let meta = {}, pending = [], rec = null, token = "", company = "", convs = [], current = null, busy = false, abortCtl = null, charts = [], agents = [], agentKey = null;
 
+/* ---------- icons (inline SVG, no external files) ---------- */
+const ICONS = {
+  coin: '<circle cx="12" cy="12" r="9"/><path d="M14.5 9.5c-.5-1-1.5-1.5-2.5-1.5-1.4 0-2.5.8-2.5 2s1 1.7 2.5 2 2.5.8 2.5 2-1.1 2-2.5 2c-1 0-2-.5-2.5-1.5M12 6v2m0 8v2"/>',
+  calc: '<rect x="5" y="3" width="14" height="18" rx="3"/><path d="M8 7h8M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01"/>',
+  gauge: '<path d="M4 17a8 8 0 1 1 16 0"/><path d="M12 17l4-5"/>',
+  users: '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M17 14.5c2.4 0 4 1.8 4 4.5"/>',
+  trend: '<path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/>',
+  box: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>',
+  rocket: '<path d="M5 15c-1 1-1.5 3-1.5 5 2 0 4-.5 5-1.5"/><path d="M12 15l-3-3c1-4 4-8 11-8 0 7-4 10-8 11z"/><circle cx="15" cy="9" r="1.5"/>',
+  compass: '<circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/>',
+  spark: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 16v4M17 18h4"/>',
+  attach: '<path d="M20 11.5l-8 8a5 5 0 0 1-7-7l8-8a3.3 3.3 0 0 1 4.7 4.7l-8 8a1.7 1.7 0 0 1-2.4-2.4l7.3-7.3"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+  send: '<path d="M4 12l16-8-6 16-3-7z"/>',
+  stop: '<rect x="7" y="7" width="10" height="10" rx="2"/>',
+  copy: '<rect x="9" y="9" width="11" height="11" rx="2.5"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/>',
+  refresh: '<path d="M20 11a8 8 0 1 0-2.3 6"/><path d="M20 5v6h-6"/>',
+  chev: '<path d="M6 9l6 6 6-6"/>',
+  x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/>',
+  build: '<path d="M4 21V5l8-2v18M12 9h8v12M7 9h2M7 13h2M7 17h2M15 13h2M15 17h2"/>',
+  arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M19 5l-1.5 1.5M6.5 17.5L5 19"/>',
+  moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"/>',
+  doc: '<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 13h5M10 17h5"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  chevl: '<path d="M15 6l-6 6 6 6"/>',
+  chevr: '<path d="M9 6l6 6-6 6"/>',
+  alert: '<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/>',
+};
+function ic(n, s, w) { s = s || 20; return '<svg viewBox="0 0 24 24" width="' + s + '" height="' + s + '" fill="none" stroke="currentColor" stroke-width="' + (w || 1.9) + '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + (ICONS[n] || "") + "</svg>"; }
+/* the 9 agents: icon + gradient (the API only sends an emoji and one colour; unknown agents fall back to those) */
+const AGENT_STYLE = {
+  cfo: { i: "coin", c1: "#d97706", c2: "#dc2626", short: "CFO" }, accountant: { i: "calc", c1: "#0d9488", c2: "#0284c7", short: "Accountant" },
+  coo: { i: "gauge", c1: "#2563eb", c2: "#0891b2", short: "COO" }, hr: { i: "users", c1: "#7c3aed", c2: "#c026d3", short: "HR" },
+  sales: { i: "trend", c1: "#059669", c2: "#65a30d", short: "Sales" }, purchase: { i: "box", c1: "#ea580c", c2: "#e11d48", short: "Purchase" },
+  implementer: { i: "rocket", c1: "#4f46e5", c2: "#7c3aed", short: "Implementer" }, strategy: { i: "compass", c1: "#db2777", c2: "#e11d48", short: "Strategy" },
+  super: { i: "spark", c1: "#334155", c2: "#6d28d9", short: "Super" },
+};
+function agentLook(key, a) {
+  const s = AGENT_STYLE[key] || {}, c1 = s.c1 || (a && a.color) || "#4f46e5", c2 = s.c2 || c1;
+  return { style: "--c1:" + c1 + ";--c2:" + c2, short: s.short || String((a && a.name) || key || "Agent").replace(/^AI\s+/i, ""), icon: (n) => (s.i ? ic(s.i, n || 20) : esc(String((a && a.icon) || "💬"))) };
+}
+function tileFor(span, key, a, size) { const look = agentLook(key, a); span.style.cssText = look.style; span.innerHTML = look.icon(size || 20); return span; }
+function relTime(ts) {
+  const d = Date.now() - (ts || 0), mins = Math.floor(d / 60000);
+  if (!ts || mins < 1) return "Just now"; if (mins < 60) return mins + " min ago";
+  const h = Math.floor(mins / 60); if (h < 24) return h + " h ago";
+  const days = Math.floor(h / 24); if (days === 1) return "Yesterday";
+  return days < 7 ? new Date(ts).toLocaleDateString("en-IN", { weekday: "short" }) : new Date(ts).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+}
+
+/* ---------- theme: light / dark (theme.js sets the first value before paint) ---------- */
+function setTheme(t, remember) {
+  document.documentElement.setAttribute("data-theme", t);
+  try { sessionStorage.setItem("ar_theme_forced", t); if (remember) localStorage.setItem("ar_theme", t); } catch (e) { /* storage blocked */ }
+  const b = $("themeBtn"); if (b) { b.innerHTML = ic(t === "dark" ? "sun" : "moon", 20); b.setAttribute("aria-label", t === "dark" ? "Switch to light theme" : "Switch to dark theme"); b.title = t === "dark" ? "Light theme" : "Dark theme"; }
+  if (charts.length && !busy) renderMessages();
+}
+
 /* ---------- storage ---------- */
 /* Chats are kept per signed-in user (key = STORE + ":" + userId), so two people on one computer never see each other's chats.
    The old un-suffixed key is never read. Without a user id in the token nothing is persisted. */
@@ -45,7 +106,15 @@ function multiInfo(m) {
 function applyMulti() {
   const mi = multiInfo(meta), pill = $("orgPill");
   pill.hidden = !mi.multi; $("orgTag").textContent = mi.multi ? mi.label : ""; pill.title = mi.multi ? (mi.title ? "Companies: " + mi.title : "All companies of your organisation") : "";
+  $("coChip").hidden = mi.multi || !company; $("coName").textContent = company || "";
 }
+function renderUser() {
+  const c = claims(), mi = multiInfo(meta), name = String(meta.name || c.name || "").trim();
+  $("whoAv").textContent = (name[0] || "U").toUpperCase(); $("whoName").textContent = name || "Signed in";
+  $("whoTier").textContent = meta.access ? meta.access.tier_label : meta.role ? String(meta.role).toLowerCase() : "";
+  $("whoCo").textContent = mi.multi ? mi.label : company;
+}
+function clearUser() { $("whoAv").textContent = ""; $("whoName").textContent = ""; $("whoTier").textContent = ""; $("whoCo").textContent = ""; $("coName").textContent = ""; $("coChip").hidden = true; }
 function parseJwt(t) { try { return JSON.parse(decodeURIComponent(escape(atob(t.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))))); } catch (e) { return {}; } }
 /* Login from AutoRocket (like AI Boardroom): AutoRocket opens this page with ?token=<its JWT>. The token is kept for this tab only and removed from the address bar. */
 function handoffToken() {
@@ -77,7 +146,7 @@ async function boot() {
     $("gate").hidden = true; $("status").textContent = ""; const sb = $("subtitle"); if (sb.dataset.orig) sb.textContent = sb.dataset.orig;
     const m = await (await fetch("/api/meta", { headers: { Authorization: "Bearer " + token } })).json().catch(() => ({}));
     meta = m || {}; if (!company && m.company) company = m.company;
-    $("modelTag").textContent = "Backend ready"; $("who").textContent = (m.name || "") + (m.access ? " · " + m.access.tier_label : m.role ? " · " + String(m.role).toLowerCase() : "") + (multiInfo(meta).multi ? " · " + multiInfo(meta).label : company ? " · " + company : ""); applyMulti();
+    $("modelTag").textContent = "Live data · read-only"; $("who").title = (m.name || "") + (m.access ? " · " + m.access.tier_label : m.role ? " · " + String(m.role).toLowerCase() : "") + (multiInfo(meta).multi ? " · " + multiInfo(meta).label : company ? " · " + company : ""); applyMulti(); renderUser();
     $("micBtn").hidden = !(m.voice && window.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
     const ag = await (await fetch("/api/agents", { headers: { Authorization: "Bearer " + token } })).json().catch(() => ({}));
     agents = ag.agents || [];
@@ -110,7 +179,7 @@ function md(src) {
       const row = (r) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
       const head = row(l); i += 2; const body = [];
       while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) body.push(row(lines[i++]));
-      out += '<div class="tablewrap"><table><thead><tr>' + head.map((c) => "<th>" + inline(c) + "</th>").join("") + "</tr></thead><tbody>" + body.map((r) => "<tr>" + r.map((c) => "<td>" + inline(c) + "</td>").join("") + "</tr>").join("") + "</tbody></table></div>";
+      out += '<div class="tablewrap"><table><thead><tr>' + head.map((c) => "<th>" + inline(c) + "</th>").join("") + "</tr></thead><tbody>" + body.map((r) => "<tr>" + r.map((c) => "<td" + (c.length <= 28 ? ' class="nw"' : "") + ">" + inline(c) + "</td>").join("") + "</tr>").join("") + "</tbody></table></div>";
       continue;
     }
     if (/^\s*([-*]|\d+\.)\s+/.test(l)) {
@@ -137,7 +206,7 @@ function splitBlocks(text) {
   t = t.replace(/```(kpi|chart)[\s\S]*$/, "");
   return { text: t, blocks };
 }
-function renderBlocks(blocks, into) {
+function renderBlocks(blocks, into, ref) {
   blocks.forEach((b) => {
     try {
       if (b.kind === "kpi" && Array.isArray(b.data)) {
@@ -147,9 +216,10 @@ function renderBlocks(blocks, into) {
           if (k.delta) c.append(el("div", "d " + (k.trend || ""), (k.trend === "up" ? "▲ " : k.trend === "down" ? "▼ " : "") + k.delta));
           g.append(c);
         });
-        into.append(g);
+        into.insertBefore(g, ref || null);
       } else if (b.kind === "chart" && window.Chart && Array.isArray(b.data.series) && Array.isArray(b.data.labels) && ["bar", "line", "pie", "doughnut"].includes(b.data.type)) {
-        const d = b.data, box = el("div", "chartbox"), cv = el("canvas"); box.append(cv); into.append(box);
+        const d = b.data, box = el("div", "chartbox"), cv = el("canvas"); box.append(cv); into.insertBefore(box, ref || null);
+        const cs = getComputedStyle(document.documentElement); Chart.defaults.color = cs.getPropertyValue("--muted").trim() || "#667085"; Chart.defaults.borderColor = cs.getPropertyValue("--line").trim() || "rgba(0,0,0,.1)";
         const pie = d.type === "pie" || d.type === "doughnut";
         const pal = ["#4f46e5", "#06b6d4", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#ec4899", "#14b8a6", "#64748b"];
         charts.push(new Chart(cv, { type: d.type, data: { labels: d.labels.slice(0, 24), datasets: d.series.slice(0, 6).map((s, n) => ({ label: s.name, data: (Array.isArray(s.data) ? s.data : []).slice(0, 24), backgroundColor: pie ? pal : pal[n % pal.length], borderColor: pie ? "#fff" : pal[n % pal.length], tension: 0.25 })) }, options: { responsive: true, maintainAspectRatio: false, plugins: { title: { display: !!d.title, text: d.title || "" } } } }));
@@ -192,49 +262,87 @@ function whyPanel(m, question) {
 }
 
 /* ---------- rendering ---------- */
+function firstName() { return String((meta && meta.name) || claims().name || "").trim().split(/\s+/)[0] || ""; }
+function agentOf(key) { return agents.find((a) => a.key === key); }
+function actBtn(icon, label, fn) { const b = el("button", "act"); b.type = "button"; b.setAttribute("aria-label", label); b.innerHTML = ic(icon, 18) + "<span>" + label + "</span>"; if (fn) b.onclick = fn; return b; }
+async function copyAnswer(m, btn) {
+  const text = splitBlocks(m.content).text.trim(); let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {
+    try { const t = document.createElement("textarea"); t.value = text; t.style.cssText = "position:fixed;opacity:0"; document.body.append(t); t.select(); ok = document.execCommand("copy"); t.remove(); } catch (e2) { ok = false; }
+  }
+  const sp = btn.querySelector("span"), old = sp.textContent; sp.textContent = ok ? "Copied" : "Copy failed"; btn.classList.toggle("on", ok);
+  setTimeout(() => { sp.textContent = old; btn.classList.remove("on"); }, 1600);
+}
+/* Regenerate: ask the same question again (only for the last answer); the old answer is replaced. */
+async function regenerate(idx) {
+  if (busy || !current) return;
+  const msgs = current.messages, prev = msgs[idx - 1];
+  if (!prev || prev.role !== "user" || idx !== msgs.length - 1 || (prev.files && prev.files.length)) return;
+  const text = prev.content, history = historyFrom(msgs.slice(0, idx - 1));
+  msgs.splice(idx - 1, 2); msgs.push({ role: "user", content: text }); $("status").textContent = ""; renderConvs();
+  await stream(text, history, []);
+}
 function renderMessages() {
   charts.forEach((c) => c.destroy()); charts = [];
   const box = $("messages"); box.textContent = "";
   const msgs = current ? current.messages : [];
   if (!msgs.length) { renderWelcome(box); return; }
+  const akey = (current && current.agent) || agentKey, aobj = agentOf(akey) || {};
   msgs.forEach((m, idx) => {
     const row = el("div", "msg " + m.role), b = el("div", "bubble");
     if (m.role === "user") {
       b.textContent = m.content || "";
-      if (m.files && m.files.length) { const fc = el("div", "fchips"); m.files.forEach((n) => fc.append(el("span", "chip", "📎 " + n))); b.append(fc); }
-    }
-    else {
+      if (m.files && m.files.length) { const fc = el("div", "fchips"); m.files.forEach((n) => { const ch = el("span", "chip"); ch.innerHTML = ic("attach", 14); ch.append(n); fc.append(ch); }); b.append(fc); }
+      row.append(b);
+    } else {
       if (m.error) b.classList.add("err");
-      const sp = splitBlocks(m.content), body = el("div"); body.innerHTML = md(sp.text); b.append(body); renderBlocks(sp.blocks, b);
+      const sp = splitBlocks(m.content), body = el("div"); body.innerHTML = md(sp.text); b.append(body); renderBlocks(sp.blocks, body, body.children[1] || null); /* KPI cards and charts sit right after the first paragraph */
       if (m.stopped) b.append(el("div", "stopped", "(stopped)"));
+      const nm = el("div", "ai-name"); nm.append(aobj.name || "AutoRocket AI"); if (m.meta && m.meta.total_ms != null) nm.append(el("small", null, (m.meta.total_ms / 1000).toFixed(1) + " s"));
+      const wrap = el("div", "ai-body"); wrap.append(nm, b);
       if (!busy && !m.error && m.content) {
-        const a = el("div", "acts"), pb = el("button", "pdf", "⬇ PDF report"); pb.type = "button"; pb.onclick = () => openReport([idx]); a.append(pb);
+        const a = el("div", "acts"), prev = idx > 0 ? msgs[idx - 1] : null; let cp = null;
+        cp = actBtn("copy", "Copy", () => copyAnswer(m, cp)); a.append(cp);
+        if (idx === msgs.length - 1 && prev && prev.role === "user" && !(prev.files && prev.files.length)) a.append(actBtn("refresh", "Regenerate", () => regenerate(idx)));
+        a.append(actBtn("doc", "PDF report", () => openReport([idx])));
+        if (m.meta && Array.isArray(m.meta.consulted) && m.meta.consulted.length) {
+          const cr = el("div", "consulted"); cr.append(el("span", "cl-t", "Consulted:"));
+          m.meta.consulted.forEach((c) => { const chip = el("span", "cc"), tile = el("span", "cct"); tileFor(tile, c.key, c, 14); chip.append(tile, el("span", null, c.name)); cr.append(chip); });
+          wrap.append(cr);
+        }
+        wrap.append(a);
         if (m.meta) {
-          const w = el("button", "why", "ⓘ Why this answer?"), panel = whyPanel(m, idx > 0 ? msgs[idx - 1].content : "");
-          panel.hidden = true; w.onclick = () => { panel.hidden = !panel.hidden; w.classList.toggle("on", !panel.hidden); };
-          a.append(w); b.append(a, panel);
-        } else b.append(a);
+          const w = actBtn("chev", "Why this answer?", null), panel = whyPanel(m, prev ? prev.content : "");
+          panel.hidden = true; w.onclick = () => { panel.hidden = !panel.hidden; w.classList.toggle("on", !panel.hidden); if (!panel.hidden) panel.scrollIntoView({ block: "nearest", behavior: "smooth" }); };
+          a.append(w); wrap.append(panel);
+        }
       }
+      row.append(tileFor(el("span", "av"), akey, aobj, 20), wrap);
     }
-    row.append(b); box.append(row);
+    box.append(row);
   });
   box.scrollTop = box.scrollHeight;
 }
-function agentOf(key) { return agents.find((a) => a.key === key); }
 function renderWelcome(box) {
-  const a = agentOf(agentKey) || { name: "AutoRocket AI", icon: "🚀", color: "#4f39f6", tagline: "", suggestions: SUGGESTIONS };
-  const w = el("div", "welcome"); const ic = el("div", "agent-ico", a.icon); ic.style.background = a.color;
-  w.append(ic, el("h2", null, a.name), el("p", null, (a.tagline ? a.tagline + ". " : "") + "Ask anything about your company's data. Answers come from your live AutoRocket records (read-only) and match the AutoRocket screens."));
-  const s = el("div", "sugs"); (a.suggestions && a.suggestions.length ? a.suggestions : SUGGESTIONS).forEach((q) => { const b = el("button", null, q); b.type = "button"; b.onclick = () => { $("input").value = q; send(); }; s.append(b); });
+  const a = agentOf(agentKey) || { name: "AutoRocket AI", icon: "🚀", color: "#4f46e5", tagline: "", suggestions: SUGGESTIONS };
+  const w = el("div", "welcome"), tile = tileFor(el("div", "agent-ico"), agentKey, a, 38), first = firstName();
+  const h = el("h2"); h.append(first ? "Hi " + first + ", I'm your " : "I'm your "); h.append(el("span", "grad-text", a.name)); h.append(".");
+  w.append(tile, h, el("p", null, (a.tagline ? a.tagline + ". " : "") + "I read your live AutoRocket data (read-only) and show where each number comes from."));
+  const s = el("div", "sugs"); (a.suggestions && a.suggestions.length ? a.suggestions : SUGGESTIONS).slice(0, 4).forEach((q) => { const b = el("button", "chip"); b.type = "button"; b.innerHTML = ic("arrow", 16); b.append(q); b.onclick = () => { $("input").value = q; send(); }; s.append(b); });
   w.append(s); const mi = multiInfo(meta);
   if (mi.multi) w.append(el("p", "multi-note", "Answers cover all " + (mi.n || "your") + " companies of your organisation, company by company, with a total where it makes sense. To see one company, pick it in AutoRocket's company switcher and open AI Chat again."));
   box.append(w);
 }
 function renderConvs() {
   const box = $("convList"); box.textContent = ""; const q = $("search").value.trim().toLowerCase();
-  convs.filter((c) => !q || (c.title || "").toLowerCase().includes(q) || ((agentOf(c.agent || "super") || {}).name || "").toLowerCase().includes(q)).forEach((c) => {
-    const row = el("div", "conv" + (current && current.id === c.id ? " on" : "")), del = el("button", null, "🗑");
-    const ag = agentOf(c.agent || "super") || { name: "Agent", icon: "💬", color: "#667085" }, ic = el("span", "cagent", ag.icon); ic.style.background = ag.color; ic.title = ag.name; const tx = el("div", "ctext"); tx.append(el("span", "t", c.title || "New chat"), el("span", "cl", ag.name)); row.append(ic, tx); del.title = "Delete";
+  $("chatCount").textContent = convs.length ? String(convs.length) : "";
+  const shown = convs.filter((c) => !q || (c.title || "").toLowerCase().includes(q) || ((agentOf(c.agent || "super") || {}).name || "").toLowerCase().includes(q));
+  if (!shown.length) box.append(el("p", "empty-s", q ? "No chats match your search." : "No chats yet. Ask anything to start one."));
+  shown.forEach((c) => {
+    const row = el("div", "conv" + (current && current.id === c.id ? " on" : "")), del = el("button", "del");
+    const ag = agentOf(c.agent || "super") || { name: "Agent", icon: "💬", color: "#667085" }, ic1 = tileFor(el("span", "cagent"), c.agent || "super", ag, 18); ic1.title = ag.name;
+    const tx = el("div", "ctext"), cl = el("span", "cl"); cl.append(ag.name + " · " + relTime(c.ts)); tx.append(el("span", "t", c.title || "New chat"), cl); row.append(ic1, tx);
+    del.type = "button"; del.title = "Delete"; del.setAttribute("aria-label", "Delete chat"); del.innerHTML = ic("x", 16);
     del.onclick = (e) => { e.stopPropagation(); if (!confirm("Delete this chat?")) return; convs = convs.filter((x) => x.id !== c.id); if (current && current.id === c.id) current = null; save(); renderConvs(); renderMessages(); };
     row.onclick = () => { if (busy) return; if (location.hash !== "#/agent/" + (c.agent || "super")) { pendingConv = c.id; location.hash = "#/agent/" + (c.agent || "super"); return; } current = c; $("chatTitle").textContent = (agentOf(agentKey) || {}).name || "Chat"; closeNav(); renderConvs(); renderMessages(); };
     row.append(del); box.append(row);
@@ -246,47 +354,53 @@ function closeNav() { $("sidebar").classList.remove("open"); $("backdrop").class
 function renderAgentNav() {
   const nav = $("agentNav"); nav.textContent = "";
   agents.forEach((a) => {
-    const b = el("button", "nav-link" + (a.key === agentKey ? " active" : "")); b.type = "button";
-    const ic = el("span", "nav-ico", a.icon); ic.style.background = a.color; b.append(ic, el("span", null, a.name));
+    const look = agentLook(a.key, a), b = el("button", "arow"); b.type = "button"; b.style.cssText = look.style; b.setAttribute("aria-current", String(a.key === agentKey)); b.title = a.name;
+    const av = el("span", "av"); av.innerHTML = look.icon(18); b.append(av, el("span", "txt", look.short));
     b.onclick = () => { if (busy) return; location.hash = "#/agent/" + a.key; };
     nav.append(b);
   });
 }
 function renderHome() {
-  const g = $("agentGrid"); g.textContent = "";
+  const g = $("agentGrid"); g.textContent = ""; const first = firstName(), hr = new Date().getHours();
+  $("homeHi").textContent = first ? "Good " + (hr < 12 ? "morning" : hr < 17 ? "afternoon" : "evening") + ", " + first : "AI Agent Workspaces";
   agents.forEach((a) => {
-    const c = el("div", "advisor-card"), ic = el("div", "advisor-icon", a.icon); ic.style.background = a.color;
+    const look = agentLook(a.key, a), c = el("div", "advisor-card"), ic2 = el("div", "advisor-icon"); c.style.cssText = look.style; ic2.innerHTML = look.icon(26);
     const body = el("div"); body.append(el("h3", "advisor-title", a.name), el("p", "advisor-subtitle", a.tagline));
     body.append(el("div", "advisor-label", "Try asking"));
-    const tags = el("div", "advisor-tags"); (a.suggestions || []).slice(0, 3).forEach((q) => tags.append(el("div", "advisor-tag", "• " + q))); body.append(tags);
-    const open = el("button", "advisor-action", "Open Workspace"); open.type = "button"; open.onclick = () => { location.hash = "#/agent/" + a.key; };
-    c.append(ic, body, open); g.append(c);
+    const tags = el("div", "advisor-tags"); (a.suggestions || []).slice(0, 2).forEach((q) => tags.append(el("div", "advisor-tag", q))); body.append(tags);
+    const open = el("button", "advisor-action"); open.type = "button"; open.innerHTML = "Open " + ic("arrow", 18); open.setAttribute("aria-label", "Open " + a.name); open.onclick = () => { location.hash = "#/agent/" + a.key; };
+    c.append(ic2, body, el("span", "grow"), open); g.append(c);
   });
+}
+function setTop(a) {
+  const t = $("topAv");
+  if (a) tileFor(t, a.key, a, 20); else { t.style.cssText = "--c1:#4f46e5;--c2:#c026d3"; t.innerHTML = ic("spark", 20); }
 }
 function route() {
   const m = /^#\/agent\/([a-z_]+)/.exec(location.hash);
   const a = m && agentOf(m[1]);
   if (!a) {
     agentKey = null; current = null; $("home").hidden = false; $("workspace").hidden = true; $("chatsBox").hidden = false; $("newBtn").hidden = true; renderConvs();
-    $("eyebrow").textContent = "Manufacturing AI Command Center"; $("chatTitle").textContent = "Choose an AutoRocket AI department advisor";
-    $("subtitle").hidden = false; renderAgentNav(); closeNav(); return;
+    $("pdfChatBtn").hidden = true; $("chatTitle").textContent = "AutoRocket AI agents"; const sb = $("subtitle"); sb.textContent = sb.dataset.orig || ""; sb.hidden = false; setTop(null);
+    renderAgentNav(); closeNav(); return;
   }
-  agentKey = a.key; $("home").hidden = true; $("workspace").hidden = false; $("chatsBox").hidden = false; $("newBtn").hidden = false; $("subtitle").hidden = true;
-  $("eyebrow").textContent = "AI Agent Workspace"; $("chatTitle").textContent = a.name;
+  agentKey = a.key; $("home").hidden = true; $("workspace").hidden = false; $("chatsBox").hidden = false; $("newBtn").hidden = false;
+  $("chatTitle").textContent = a.name; $("subtitle").textContent = a.tagline || ""; $("subtitle").hidden = false; $("pdfChatBtn").hidden = false; setTop(a);
   current = pendingConv ? (convs.find((c) => c.id === pendingConv) || null) : null; pendingConv = null;
   renderAgentNav(); renderConvs(); renderMessages(); closeNav();
 }
 
 /* ---------- streaming ---------- */
-function setBusy(b) { busy = b; $("sendBtn").hidden = b; $("stopBtn").hidden = !b; $("input").disabled = b; $("attachBtn").disabled = b; $("micBtn").disabled = b || !!(rec && rec.transcribing); }
+function setBusy(b) { busy = b; $("sendBtn").hidden = b; $("stopBtn").hidden = !b; $("input").disabled = b; $("attachBtn").disabled = b; $("micBtn").disabled = b || !!(rec && rec.transcribing); $("composer").classList.toggle("busy", b); }
 function friendlyTool(t) { return t.name === "app_api" ? (t.label || "Reading the AutoRocket screen") : t.name === "describe_app_api" ? "Reading screen rules" : t.name === "run_sql" ? (t.label || "Querying your data") : t.name === "describe_tables" ? "Reading table definitions" : "Finding the right tables"; }
+function historyFrom(arr) { return arr.filter((m) => !m.error).slice(-20).map((m) => ({ role: m.role, content: m.content + (m.files && m.files.length ? "\n[The user attached: " + m.files.join(", ") + "]" : ""), memory: m.memory || undefined })); }
 async function send() {
   let text = $("input").value.trim(); if (busy || (!text && !pending.length) || !agentKey) return;
   if (!text) text = "Please review the attached file" + (pending.length > 1 ? "s" : "") + " and summarise the key points.";
   const files = pending.splice(0), fnames = files.map((f) => f.name); renderChips();
   $("status").textContent = "";
   if (!current) { current = { id: uid(), agent: agentKey, title: text.slice(0, 48), ts: Date.now(), messages: [] }; convs.unshift(current); }
-  const history = current.messages.filter((m) => !m.error).slice(-20).map((m) => ({ role: m.role, content: m.content + (m.files && m.files.length ? "\n[The user attached: " + m.files.join(", ") + "]" : ""), memory: m.memory || undefined }));
+  const history = historyFrom(current.messages);
   current.messages.push({ role: "user", content: text, files: fnames.length ? fnames : undefined });
   $("input").value = ""; autosize(); renderConvs();
   await stream(text, history, files);
@@ -355,6 +469,7 @@ async function stream(text, history, files) {
         let ev; try { ev = JSON.parse(dl.slice(5)); } catch (e) { continue; }
         if (ev.type === "text") { live.content += ev.text; kick(); }
         else if (ev.type === "tool_start") { tools[ev.id] = { name: ev.name, label: "", done: false }; addStage(friendlyTool(tools[ev.id]) + "…"); }
+        else if (ev.type === "consulting") { const nm = (ev.agents || []).map((a) => a.name).join(" and "); if (nm) addStage("Asking " + nm + (ev.purpose ? ": " + ev.purpose : "") + "…"); }
         else if (ev.type === "tool_end") { if (tools[ev.id]) Object.assign(tools[ev.id], { done: true, ok: ev.ok, label: ev.label }); }
         else if (ev.type === "error") { live.content = live.content || ev.message; live.error = true; $("status").textContent = ev.message; }
         else if (ev.type === "done") { live.content = ev.content; live.trace = ev.trace; live.meta = ev.meta; live.memory = ev.memory; kick(); }
@@ -374,8 +489,8 @@ const ALLOWED_EXT = /\.(pdf|png|jpe?g|gif|webp|xlsx|xlsm|csv|tsv|txt|md|json)$/i
 function renderChips() {
   const box = $("chips"); box.textContent = ""; box.hidden = !pending.length;
   pending.forEach((f, i) => {
-    const c = el("span", "chip"), x = el("button", null, "×"); x.type = "button"; x.title = "Remove"; x.onclick = () => { pending.splice(i, 1); renderChips(); };
-    c.append(el("span", null, "📎 " + f.name), x); box.append(c);
+    const c = el("span", "chip"), x = el("button", null, "×"), lab = el("span"); x.type = "button"; x.title = "Remove"; x.setAttribute("aria-label", "Remove " + f.name); x.onclick = () => { pending.splice(i, 1); renderChips(); };
+    lab.textContent = f.name; c.innerHTML = ic("attach", 15); c.append(lab, x); box.append(c);
   });
 }
 function readFile(f) {
@@ -395,8 +510,8 @@ async function addFiles(list) {
 /* ---------- voice (record, then AssemblyAI turns it into text on the server) ---------- */
 function micUi(state, secs) {
   const b = $("micBtn"); b.classList.toggle("rec", state === "rec"); b.classList.toggle("wait", state === "wait");
-  b.textContent = state === "rec" ? "⏹ " + Math.floor(secs / 60) + ":" + String(secs % 60).padStart(2, "0") : state === "wait" ? "…" : "🎤";
-  b.title = state === "rec" ? "Stop and transcribe" : "Speak your question";
+  b.innerHTML = state === "rec" ? ic("stop", 18) + "<span>" + Math.floor(secs / 60) + ":" + String(secs % 60).padStart(2, "0") + "</span>" : state === "wait" ? '<span class="dots"><i></i><i></i><i></i></span>' : ic("mic", 22);
+  b.title = state === "rec" ? "Stop and transcribe" : "Speak your question"; b.setAttribute("aria-label", b.title);
 }
 async function toggleMic() {
   if (rec && rec.transcribing) return;
@@ -462,14 +577,15 @@ function showAccess() {
   b.append(el("p", null, a.agents + " agent" + (a.agents === 1 ? "" : "s") + " available to you. This assistant is read-only: it never changes or deletes anything."));
   $("accessBox").hidden = false;
 }
-function autosize() { const t = $("input"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 160) + "px"; }
+function fitPlaceholder() { const t = $("input"); if (t) t.placeholder = window.innerWidth <= 560 ? "Ask anything…" : "Ask anything about your business data…"; }
+function autosize() { const t = $("input"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 140) + "px"; }
 
 /* AutoRocket (parent window) tells us the user logged out: forget the token and the chats in memory. No network call, no redirect. */
 function signOutLocal() {
   if (abortCtl) { try { abortCtl.abort(); } catch (e) { /* ignore */ } }
   try { sessionStorage.removeItem(TOKENKEY); sessionStorage.removeItem(KEYSTORE); } catch (e) { /* ignore */ }
   token = ""; company = ""; meta = {}; convs = []; current = null; agents = []; agentKey = null; pending = []; loadedFor = null; busy = false;
-  $("who").textContent = ""; $("orgPill").hidden = true; $("modelTag").textContent = "Signed out"; setBusy(false); renderChips();
+  clearUser(); $("orgPill").hidden = true; $("modelTag").textContent = "Signed out"; setBusy(false); renderChips();
   renderAgentNav(); renderHome(); route();
   const sub = $("subtitle"); if (!sub.dataset.orig) sub.dataset.orig = sub.textContent;
   sub.textContent = "You have been signed out. Open AI Chat again from AutoRocket."; sub.hidden = false;
@@ -481,9 +597,23 @@ window.addEventListener("message", (e) => {
   signOutLocal();
 });
 
+window.addEventListener("message", (e) => {
+  if (!e.data || e.data.type !== "autorocket:theme" || (e.data.theme !== "dark" && e.data.theme !== "light")) return;
+  if (e.source !== window.parent && e.source !== window.opener) return;
+  setTheme(e.data.theme, false);
+});
+
 document.addEventListener("DOMContentLoaded", () => {
+  $("collapseBtn").innerHTML = ic("chevl", 20); $("sideClose").innerHTML = ic("x", 22); $("menuBtn").innerHTML = ic("menu", 22);
+  document.querySelector("#newBtn .ni").innerHTML = ic("plus", 20); document.querySelector(".dsearch .si").innerHTML = ic("search", 18);
+  $("attachBtn").innerHTML = ic("attach", 22); $("sendBtn").innerHTML = ic("send", 22); $("stopBtn").innerHTML = ic("stop", 20); document.querySelector("#pdfChatBtn .pi").innerHTML = ic("doc", 18);
+  document.querySelector("#orgPill .ico").innerHTML = ic("build", 16); fitPlaceholder(); window.addEventListener("resize", fitPlaceholder); micUi("idle"); setTheme(document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light", false);
+  $("themeBtn").onclick = () => setTheme(document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark", true);
+  try { if (localStorage.getItem("ar_side") === "1") { $("app").classList.add("side-collapsed"); $("collapseBtn").innerHTML = ic("chevr", 20); $("collapseBtn").setAttribute("aria-expanded", "false"); $("collapseBtn").setAttribute("aria-label", "Expand sidebar"); } } catch (e) { /* ignore */ }
+  $("collapseBtn").onclick = () => { const on = $("app").classList.toggle("side-collapsed"); $("collapseBtn").innerHTML = ic(on ? "chevr" : "chevl", 20); $("collapseBtn").setAttribute("aria-expanded", String(!on)); $("collapseBtn").setAttribute("aria-label", on ? "Expand sidebar" : "Collapse sidebar"); try { localStorage.setItem("ar_side", on ? "1" : "0"); } catch (e) { /* ignore */ } };
+  $("sideClose").onclick = () => { closeNav(); $("menuBtn").focus(); };
   $("newBtn").onclick = newChat;
-  $("menuBtn").onclick = () => { $("sidebar").classList.toggle("open"); $("backdrop").classList.toggle("on"); };
+  $("menuBtn").onclick = () => { const on = $("sidebar").classList.toggle("open"); $("backdrop").classList.toggle("on", on); if (on) setTimeout(() => { const f = document.querySelector('.arow[aria-current="true"]') || $("newBtn"); if (f) f.focus(); }, 60); };
   $("backdrop").onclick = closeNav;
   window.addEventListener("hashchange", () => { if (token) route(); });
   $("search").oninput = renderConvs;
