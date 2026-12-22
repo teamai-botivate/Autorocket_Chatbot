@@ -32,6 +32,7 @@ const ICONS = {
   refresh: '<path d="M20 11a8 8 0 1 0-2.3 6"/><path d="M20 5v6h-6"/>',
   chev: '<path d="M6 9l6 6 6-6"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/>',
   build: '<path d="M4 21V5l8-2v18M12 9h8v12M7 9h2M7 13h2M7 17h2M15 13h2M15 17h2"/>',
   arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
@@ -234,6 +235,7 @@ function whyPanel(m, question) {
   const used = m.trace || [], c = claims(), meta = m.meta || {};
   box.append(el("div", "wtitle", "Why you got this answer"));
   if (question) row("Your question", question.length > 160 ? question.slice(0, 160) + "…" : question);
+  const basis = takeBasis(splitBlocks(m.content).text).basis; if (basis) row("Basis", basis);
   row("1. Login", "Signed in to AutoRocket as " + (c.name || "your account") + (c.role ? " (" + String(c.role).toLowerCase() + ")" : "") + ".");
   row("2. Company", (company || "Your company") + (c.tenantId ? " (id " + String(c.tenantId).slice(0, 8) + "…)" : "") + ". Every lookup is limited to this one company.");
   row("3. Database", "AutoRocket live database, read-only connection. Nothing was changed.");
@@ -264,14 +266,21 @@ function whyPanel(m, question) {
 /* ---------- rendering ---------- */
 function firstName() { return String((meta && meta.name) || claims().name || "").trim().split(/\s+/)[0] || ""; }
 function agentOf(key) { return agents.find((a) => a.key === key); }
-function actBtn(icon, label, fn) { const b = el("button", "act"); b.type = "button"; b.setAttribute("aria-label", label); b.innerHTML = ic(icon, 18) + "<span>" + label + "</span>"; if (fn) b.onclick = fn; return b; }
+/* icon-only action buttons; the name shows as a tooltip on hover/focus (data-tip) */
+function actBtn(icon, label, fn) { const b = el("button", "act"); b.type = "button"; b.setAttribute("aria-label", label); b.dataset.tip = label; b.innerHTML = ic(icon, 18); if (fn) b.onclick = fn; return b; }
+/* "Basis: ..." is the last paragraph of a figure answer; the chat shows it inside "Why this answer?" instead of under the answer */
+function takeBasis(text) {
+  const t = String(text || "").replace(/\s+$/, ""), i = t.lastIndexOf("\n\n"), last = i >= 0 ? t.slice(i + 2) : t;
+  const m = /^\s*(?:\*\*)?\s*Basis\s*(?:\*\*)?\s*[:\-–]\s*(?:\*\*)?\s*([\s\S]*)$/i.exec(last);
+  return m ? { text: i >= 0 ? t.slice(0, i) : "", basis: m[1].replace(/\*\*/g, "").trim() } : { text: String(text || ""), basis: "" };
+}
 async function copyAnswer(m, btn) {
   const text = splitBlocks(m.content).text.trim(); let ok = false;
   try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {
     try { const t = document.createElement("textarea"); t.value = text; t.style.cssText = "position:fixed;opacity:0"; document.body.append(t); t.select(); ok = document.execCommand("copy"); t.remove(); } catch (e2) { ok = false; }
   }
-  const sp = btn.querySelector("span"), old = sp.textContent; sp.textContent = ok ? "Copied" : "Copy failed"; btn.classList.toggle("on", ok);
-  setTimeout(() => { sp.textContent = old; btn.classList.remove("on"); }, 1600);
+  const old = btn.dataset.tip; btn.dataset.tip = ok ? "Copied" : "Copy failed"; btn.classList.toggle("on", ok); btn.classList.add("show");
+  setTimeout(() => { btn.dataset.tip = old; btn.classList.remove("on", "show"); }, 1600);
 }
 /* Regenerate: ask the same question again (only for the last answer); the old answer is replaced. */
 async function regenerate(idx) {
@@ -296,7 +305,7 @@ function renderMessages() {
       row.append(b);
     } else {
       if (m.error) b.classList.add("err");
-      const sp = splitBlocks(m.content), body = el("div"); body.innerHTML = md(sp.text); b.append(body); renderBlocks(sp.blocks, body, body.children[1] || null); /* KPI cards and charts sit right after the first paragraph */
+      const sp = splitBlocks(m.content); sp.text = takeBasis(sp.text).text; const body = el("div"); body.innerHTML = md(sp.text); b.append(body); renderBlocks(sp.blocks, body, body.children[1] || null); /* KPI cards and charts sit right after the first paragraph */
       if (m.stopped) b.append(el("div", "stopped", "(stopped)"));
       const nm = el("div", "ai-name"); nm.append(aobj.name || "AutoRocket AI"); if (m.meta && m.meta.total_ms != null) nm.append(el("small", null, (m.meta.total_ms / 1000).toFixed(1) + " s"));
       const wrap = el("div", "ai-body"); wrap.append(nm, b);
@@ -343,12 +352,29 @@ function renderConvs() {
     const ag = agentOf(c.agent || "super") || { name: "Agent", icon: "💬", color: "#667085" }, ic1 = tileFor(el("span", "cagent"), c.agent || "super", ag, 18); ic1.title = ag.name;
     const tx = el("div", "ctext"), cl = el("span", "cl"); cl.append(ag.name + " · " + relTime(c.ts)); tx.append(el("span", "t", c.title || "New chat"), cl); row.append(ic1, tx);
     del.type = "button"; del.title = "Delete"; del.setAttribute("aria-label", "Delete chat"); del.innerHTML = ic("x", 16);
-    /* two-step delete inside the row: a native browser confirm dialog is blocked in the OS popup (iframe sandbox without allow-modals) and would silently do nothing */
-    let armTimer = null;
-    del.onclick = (e) => { e.stopPropagation(); if (!del.classList.contains("arm")) { del.classList.add("arm"); del.title = "Click again to delete"; del.setAttribute("aria-label", "Click again to delete this chat"); armTimer = setTimeout(() => { del.classList.remove("arm"); del.title = "Delete"; del.setAttribute("aria-label", "Delete chat"); }, 4000); return; } clearTimeout(armTimer); convs = convs.filter((x) => x.id !== c.id); if (current && current.id === c.id) current = null; save(); renderConvs(); renderMessages(); };
+    del.onclick = (e) => { e.stopPropagation(); askDelete(c, ag); };
     row.onclick = () => { if (busy) return; if (location.hash !== "#/agent/" + (c.agent || "super")) { pendingConv = c.id; location.hash = "#/agent/" + (c.agent || "super"); return; } current = c; $("chatTitle").textContent = (agentOf(agentKey) || {}).name || "Chat"; closeNav(); renderConvs(); renderMessages(); };
     row.append(del); box.append(row);
   });
+}
+/* delete confirmation as an in-page card (a native confirm dialog is blocked inside the OS popup) */
+function askDelete(c, ag) {
+  if ($("dlgDelete")) return;
+  const back = el("div", "modal-back"), card = el("div", "modal-card"), prevFocus = document.activeElement;
+  back.id = "dlgDelete"; card.setAttribute("role", "dialog"); card.setAttribute("aria-modal", "true"); card.setAttribute("aria-labelledby", "dlgDelT");
+  const ico = el("div", "modal-ico"); ico.innerHTML = ic("trash", 24);
+  const h = el("h3", null, "Delete this chat?"); h.id = "dlgDelT";
+  const t = el("div", "modal-chat"), tile = tileFor(el("span", "cagent"), c.agent || "super", ag, 18); tile.title = ag.name;
+  const tt = el("div", "ctext"); tt.append(el("span", "t", c.title || "New chat"), el("span", "cl", ag.name + " \u00b7 " + relTime(c.ts))); t.append(tile, tt);
+  const p = el("p", null, "This removes the chat from this browser. It cannot be undone.");
+  const row = el("div", "modal-actions"), no = el("button", "btn-ghost", "Cancel"), yes = el("button", "btn-danger", "Delete chat");
+  no.type = yes.type = "button";
+  const close = () => { document.removeEventListener("keydown", onKey, true); back.remove(); try { if (prevFocus && prevFocus.focus) prevFocus.focus(); } catch (e) { /* ignore */ } };
+  const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } else if (e.key === "Tab") { const f = [no, yes], i = f.indexOf(document.activeElement); e.preventDefault(); f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus(); } };
+  no.onclick = close; back.onclick = (e) => { if (e.target === back) close(); };
+  yes.onclick = () => { close(); convs = convs.filter((x) => x.id !== c.id); if (current && current.id === c.id) current = null; save(); renderConvs(); renderMessages(); };
+  row.append(no, yes); card.append(ico, h, t, p, row); back.append(card); document.body.append(back);
+  document.addEventListener("keydown", onKey, true); no.focus();
 }
 function newChat() { if (busy) return; current = null; $("status").textContent = ""; renderConvs(); renderMessages(); closeNav(); $("input").focus(); }
 let pendingConv = null;
@@ -440,7 +466,7 @@ async function stream(text, history, files) {
       b.textContent = "";
       const typing = !finished || shown < live.content.length; let part = live.content.slice(0, shown);
       if (typing && (part.match(/\*\*/g) || []).length % 2) part += "**";
-      const sp = splitBlocks(part); let html = md(sp.text) || "<p>…</p>";
+      const sp = splitBlocks(part); sp.text = takeBasis(sp.text).text; let html = md(sp.text) || "<p>…</p>";
       if (typing) html = /<\/(p|li|td|th|h\d)>$/.test(html) ? html.replace(/(<\/(p|li|td|th|h\d)>)$/, '<span class="cursor"></span>$1') : html + '<span class="cursor"></span>';
       const d = el("div"); d.innerHTML = html; b.append(d);
     }

@@ -42,4 +42,6 @@ def test_chat_delete_does_not_use_a_native_dialog():
     js = _js()
     assert "confirm(" not in js and "alert(" not in js and "prompt(" not in js
     body = js[js.index("function renderConvs()"): js.index("function newChat()")]
-    assert 'classList.contains("arm")' in body and "setTimeout" in body  # first click arms, second click deletes, auto-disarm after 4 s
+    assert "askDelete(c, ag)" in body and "function askDelete" in js  # the in-page confirmation card
+    card = js[js.index("function askDelete"): js.index("function newChat()")]
+    assert 'role", "dialog"' in card and "Delete this chat?" in card and '"Escape"' in card and "Cancel" in card  # accessible card: Esc, Cancel, Delete
