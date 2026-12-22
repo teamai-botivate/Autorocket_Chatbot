@@ -60,7 +60,8 @@ def test_resolve_safe_failures(monkeypatch):
         raise RuntimeError("secret-password-in-message")
 
     monkeypatch.setattr(tenantkey, "fetch_one_read_only", boom)
-    assert asyncio.run(tenantkey.resolve(TENANT)) is None
+    with pytest.raises(tenantkey.TenantKeyUnavailable):  # a database problem is NOT "no key" (never fall back silently to another key)
+        asyncio.run(tenantkey.resolve(TENANT))
     assert asyncio.run(tenantkey.resolve("bad id; drop")) is None
 
 

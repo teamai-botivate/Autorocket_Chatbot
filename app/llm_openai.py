@@ -116,6 +116,7 @@ class _Stream:
                 if getattr(ch, "finish_reason", None):
                     finish = ch.finish_reason
         blocks: list[_Block] = []
+        cut_off = finish == "length"
         if text:
             blocks.append(_Block(type="text", text=text))
         for i in sorted(calls):
@@ -123,12 +124,16 @@ class _Stream:
             try:
                 inp = json.loads(c["args"] or "{}")
             except ValueError:
+                if cut_off:  # the answer hit the token limit in the middle of a tool call: drop it instead of running it empty
+                    continue
                 inp = {}
             blocks.append(_Block(type="tool_use", id=c["id"] or f"call_{i}", name=c["name"], input=inp if isinstance(inp, dict) else {}))
         cached = getattr(getattr(usage, "prompt_tokens_details", None), "cached_tokens", 0) or 0 if usage else 0
         pt = (getattr(usage, "prompt_tokens", 0) or 0) if usage else 0
         stop = "refusal" if refusal and not calls else _STOP.get(finish or "stop", "end_turn")
-        if calls and stop == "end_turn":
+        if cut_off and not any(isinstance(getattr(b, "id", None), str) for b in blocks):
+            stop = "max_tokens"
+        elif calls and stop == "end_turn":
             stop = "tool_use"
         self._final = NS(content=blocks, stop_reason=stop, usage=NS(input_tokens=max(pt - cached, 0), output_tokens=(getattr(usage, "completion_tokens", 0) or 0) if usage else 0,
                                                                     cache_read_input_tokens=cached, cache_creation_input_tokens=0))

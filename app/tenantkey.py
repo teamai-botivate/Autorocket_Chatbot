@@ -16,6 +16,10 @@ _TTL, _TTL_NONE, _MAX = 300.0, 60.0, 500
 _cache: dict[str, tuple[float, "TenantKey | None"]] = {}
 
 
+class TenantKeyUnavailable(Exception):
+    """The company key could not be read right now (database problem): do not fall back to another key."""
+
+
 @dataclass(frozen=True)
 class TenantKey:
     provider: str  # "anthropic" | "openai"
@@ -52,7 +56,7 @@ async def resolve(tenant_id: str) -> TenantKey | None:
         tk = _parse(row[0]) if row else None
     except Exception as e:  # noqa: BLE001 - class name only: never the query parameters or the key
         log.warning("tenant key lookup failed (%s)", type(e).__name__)
-        return None
+        raise TenantKeyUnavailable() from None
     if len(_cache) >= _MAX:
         _cache.clear()
     _cache[tenant_id] = (now + (_TTL if tk else _TTL_NONE), tk)

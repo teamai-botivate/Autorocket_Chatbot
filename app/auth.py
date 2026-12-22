@@ -15,16 +15,16 @@ import jwt
 
 from .config import get_settings
 from .guard import TENANT_RE
-from .policy import Principal
+from .policy import ADMIN_ROLES, Principal
 
 
 class AuthError(Exception):
     pass
 
 
-def _companies(comps: object, home: str) -> tuple[tuple[str, str], ...]:
+def _companies(comps: object, home: str, role: str = "") -> tuple[tuple[str, str], ...]:
     """The organisation's companies of an "All Companies" token: 2..10 distinct valid ids, the home company among them, else ignored."""
-    if not isinstance(comps, list):
+    if not isinstance(comps, list) or role.upper() not in ADMIN_ROLES:  # AutoRocket OS only issues this to ADMIN/SUPERADMIN; a plain user never gets an organisation view
         return ()
     out: list[tuple[str, str]] = []
     seen: set[str] = set()
@@ -57,7 +57,7 @@ def verify_token(token: str) -> Principal:
         raise AuthError("Token has no user or company.")
     agents = c.get("agents")
     agents = tuple(sorted({a.strip().lower() for a in agents if isinstance(a, str) and a.strip()})) if isinstance(agents, list) else None
-    comps = _companies(c.get("companies"), tid)
+    comps = _companies(c.get("companies"), tid, role)
     pages = ids = None
     t = c.get("tally")
     if isinstance(t, dict) and isinstance(t.get("pages"), list):

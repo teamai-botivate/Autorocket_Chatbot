@@ -100,6 +100,80 @@ def _principal(authorization: str | None) -> Principal:
         raise HTTPException(401, str(e)) from None
 
 
+# ---- request guard: sign-in and size are checked BEFORE a (possibly huge) body is read or parsed ---------------------------
+_BODY_LIMITS = {"/api/chat": 75 * 1024 * 1024, "/api/transcribe": 13 * 1024 * 1024}  # chat: 4 files of 50 MB total as base64 plus text; voice: 12 MB audio
+
+
+class _TooLarge(Exception):
+    pass
+
+
+class BodyGuard:
+    """Pure ASGI middleware: for the two POST endpoints that take big bodies, answer 401 without reading the body when the token is
+    missing or invalid, 413 when Content-Length (or the bytes actually streamed) exceed the limit. Nothing is parsed or buffered first."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        lim = _BODY_LIMITS.get(scope.get("path")) if scope.get("type") == "http" and scope.get("method") == "POST" else None
+        if lim is None:
+            return await self.app(scope, receive, send)
+        hdr = {k.lower(): v for k, v in scope.get("headers", [])}
+        try:
+            _principal(hdr.get(b"authorization", b"").decode("latin-1") or None)
+        except HTTPException as e:
+            return await self._reply(send, e.status_code, str(e.detail))
+        cl = hdr.get(b"content-length", b"")
+        if cl.isdigit() and int(cl) > lim:
+            return await self._reply(send, 413, "The request is too large.")
+        seen, started = 0, False
+
+        async def limited():
+            nonlocal seen
+            msg = await receive()
+            if msg.get("type") == "http.request":
+                seen += len(msg.get("body", b""))
+                if seen > lim:
+                    raise _TooLarge()
+            return msg
+
+        async def watch(msg):
+            nonlocal started
+            if msg.get("type") == "http.response.start":
+                started = True
+            await send(msg)
+
+        try:
+            await self.app(scope, limited, watch)
+        except _TooLarge:
+            if not started:
+                await self._reply(send, 413, "The request is too large.")
+
+    @staticmethod
+    async def _reply(send, status, detail):
+        body = json.dumps({"detail": detail}).encode()
+        await send({"type": "http.response.start", "status": status, "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]})
+        await send({"type": "http.response.body", "body": body})
+
+
+class _MaskToken(logging.Filter):
+    """The handoff URL carries ?token=<JWT>: never write it to the access log."""
+
+    def filter(self, record):
+        try:
+            record.args = tuple(re.sub(r"token=[^&\s\"]+", "token=***", a) if isinstance(a, str) else a for a in (record.args or ()))
+        except Exception:  # noqa: BLE001
+            pass
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(_MaskToken())
+
+
+app.add_middleware(BodyGuard)
+
+
 @app.get("/health")
 async def health():
     return {"ok": True}
@@ -159,6 +233,9 @@ class ChatMsg(BaseModel):
     memory: str | None = Field(default=None, max_length=3000)
 
 
+_ATTACH_SEM = asyncio.Semaphore(3)  # at most 3 chats with files in flight (each holds several copies of up to 50 MB)
+
+
 class Attachment(BaseModel):
     name: str = Field(max_length=120)
     mime: str = Field(default="", max_length=100)
@@ -186,18 +263,25 @@ async def chat(req: ChatReq, request: Request, authorization: str | None = Heade
     company = "".join(ch for ch in req.company if ch.isprintable() and ch not in "\r\n").strip()[:80]
     p = dataclasses.replace(p, company=company)  # display-only label; keeps the token's claims
 
-    if agents_mod.get_agent(req.agent) and not agents_mod.can_use(p, req.agent):
+    if not agents_mod.get_agent(req.agent):  # never fall back to another agent: that would skip the token's `agents` list
+        raise HTTPException(404, "Unknown assistant.")
+    if not agents_mod.can_use(p, req.agent):
         raise HTTPException(403, "This assistant is not available for your role.")
+    if req.attachments and _ATTACH_SEM.locked():
+        raise HTTPException(429, "Several large uploads are being processed. Please try again in a moment.")
     # demo login: the server's own AutoRocket session; login from AutoRocket (handoff): the user's own token, so the screen APIs apply HIS permissions
     if req.agent == "accountant" and p.multi_company:
         raise HTTPException(409, "The AI Accountant works on one company at a time. Select a single company in AutoRocket and open it again.")
     access = await access_token_for(p.user_id) or (authorization or "")[7:].strip()
     # the company's own AI key (OS Company Profile), Claude or OpenAI; else the server key (demo / Render); else a clear message
-    tk = await tenantkey.resolve(p.tenant_id)
-    if tk is None and p.multi_company:  # "All Companies": the home company has no key -> the key of another company of the same organisation (ids from the verified token only)
-        for cid, _ in p.companies:
-            if cid != p.tenant_id and (tk := await tenantkey.resolve(cid)):
-                break
+    try:
+        tk = await tenantkey.resolve(p.tenant_id)
+        if tk is None and p.multi_company:  # "All Companies": the home company has no key -> the key of another company of the same organisation (ids from the verified token only)
+            for cid, _ in p.companies:
+                if cid != p.tenant_id and (tk := await tenantkey.resolve(cid)):
+                    break
+    except tenantkey.TenantKeyUnavailable:  # a database problem must never silently switch to another key
+        raise HTTPException(503, "Could not read your company's AI settings right now. Please try again in a moment.") from None
     if tk:
         llm, model = agent_mod.client_for(tk), (get_settings().openai_model if tk.provider == "openai" else get_settings().model)
     elif get_settings().anthropic_api_key:
@@ -206,6 +290,9 @@ async def chat(req: ChatReq, request: Request, authorization: str | None = Heade
         raise HTTPException(409, "AI is not set up for your company yet. Ask your admin to add the AI key in AutoRocket (Company Profile).")
 
     async def gen():
+        held = bool(req.attachments)
+        if held:
+            await _ATTACH_SEM.acquire()
         agen = run_turn(p, [m.model_dump() for m in req.history], req.message, access, req.agent, [a.model_dump() for a in req.attachments] or None, llm, model, bool(tk))
         try:
             async for ev in agen:
@@ -217,6 +304,8 @@ async def chat(req: ChatReq, request: Request, authorization: str | None = Heade
             yield 'data: {"type":"error","message":"Something went wrong. Please try again."}\n\n'
         finally:
             await agen.aclose()
+            if held:
+                _ATTACH_SEM.release()
 
     return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 

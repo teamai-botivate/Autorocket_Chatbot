@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import hashlib
 import json
 import re
 import time
@@ -327,7 +328,7 @@ _tenant_clients: dict[tuple[str, int], Any] = {}
 
 def client_for(tk) -> Any:
     """The AI client for one company's own key (Claude -> Anthropic SDK, OpenAI -> adapter with the same streaming interface)."""
-    k = (tk.provider, hash(tk.key))
+    k = (tk.provider, hashlib.sha256(tk.key.encode()).hexdigest())
     c = _tenant_clients.get(k)
     if c is None:
         if len(_tenant_clients) > 200:

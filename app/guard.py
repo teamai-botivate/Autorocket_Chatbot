@@ -17,7 +17,7 @@ from sqlglot import exp
 from .kb import Catalog, Table
 from .policy import ALLOWED_ANON_FUNCS, ALLOWED_TABLE_FUNCS, BLOCKED_FUNC_PREFIXES, BLOCKED_FUNCS
 
-TENANT_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
+TENANT_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}\Z")
 MAX_SQL_CHARS = 8000
 
 _SET_OP = getattr(exp, "SetOperation", exp.Union)
