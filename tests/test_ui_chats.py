@@ -25,3 +25,13 @@ def test_chats_box_is_visible_on_the_home_screen_too():
     assert '$("newBtn").hidden = false' in js[js.index("agentKey = a.key;"):]
     css = TestClient(__import__("app.main", fromlist=["app"]).app).get("/style.css").text
     assert ".conv .cagent" in css and ".conv .ctext .cl" in css
+
+
+def test_agent_names_stay_visible_unless_the_window_is_tiny():
+    """In a short OS popup (or a zoomed browser) the agents used to turn into names-less icons at max-height 660px."""
+    import re
+
+    css = TestClient(__import__("app.main", fromlist=["app"]).app).get("/style.css").text
+    for m in re.finditer(r"@media\(max-height:(\d+)px\)\{(.*?)\}\}?", css):
+        if ".arow .txt{display:none}" in m.group(0):
+            assert int(m.group(1)) <= 520, m.group(1)

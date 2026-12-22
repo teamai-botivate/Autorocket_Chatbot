@@ -44,10 +44,11 @@ def test_index_structure_sidebar_topbar_composer():
         assert emoji not in html and emoji not in _get("/app.js"), emoji  # inline SVG icons everywhere
 
 
-def test_theme_js_param_storage_and_device_setting():
+def test_theme_js_param_storage_and_light_default():
     js = _get("/theme.js")
-    assert "theme=(dark|light)" in js and 'sessionStorage.setItem("ar_theme_forced"' in js and "prefers-color-scheme: dark" in js
-    assert js.index("ar_theme_forced") < js.index('localStorage.getItem("ar_theme")') < js.index("prefers-color-scheme")  # URL > own toggle > device
+    assert "theme=(dark|light)" in js and 'sessionStorage.setItem("ar_theme_forced"' in js
+    assert js.index("ar_theme_forced") < js.index('localStorage.getItem("ar_theme")')  # URL (OS) > the user's own toggle
+    assert "matchMedia" not in js and 't = "light"' in js  # the device/browser dark setting is NOT used: default is light (as the old Boardroom)
 
 
 def test_app_js_agents_theme_actions():

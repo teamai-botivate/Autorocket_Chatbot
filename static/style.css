@@ -263,8 +263,8 @@ button.primary{min-height:44px;padding:0 20px;border-radius:999px;color:#fff;fon
 /* touch devices */
 @media(pointer:coarse){.arow{min-height:44px}.conv .del{opacity:1}}
 /* short windows: keep ALL agents visible as a compact icon grid */
-@media(max-height:760px){.arow{min-height:36px}.arow .av{width:28px;height:28px;border-radius:10px;font-size:15px}.usercard small:last-child{display:none}.conv{min-height:50px}}
-@media(max-height:660px){.agents{display:flex;flex-direction:row;flex-wrap:wrap;gap:6px}.arow{width:40px;min-height:40px;padding:0;justify-content:center}.arow .av{width:34px;height:34px}.arow .txt{display:none}.arow[aria-current="true"]{box-shadow:0 0 0 2px var(--ring)}}
+@media(max-height:760px){.arow{min-height:34px;padding-top:2px;padding-bottom:2px}.arow .av{width:26px;height:26px;border-radius:9px;font-size:14px}.usercard small:last-child{display:none}.conv{min-height:50px}.side-sec.chats{min-height:130px}.sidebar{gap:8px}}
+@media(max-height:520px){.agents{display:flex;flex-direction:row;flex-wrap:wrap;gap:6px}.arow{width:40px;min-height:40px;padding:0;justify-content:center}.arow .av{width:34px;height:34px}.arow .txt{display:none}.arow[aria-current="true"]{box-shadow:0 0 0 2px var(--ring)}}
 
 /* ---------- tablet / phone: the sidebar becomes a drawer ---------- */
 @media(max-width:860px){
