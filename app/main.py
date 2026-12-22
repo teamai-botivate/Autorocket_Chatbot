@@ -58,6 +58,17 @@ DEFAULT_FRAME_ORIGINS = ("https://autorocket.in", "https://www.autorocket.in")
 _ORIGIN_RE = re.compile(r"^https?://[A-Za-z0-9.-]+(:\d+)?$")
 
 
+DEFAULT_IMAGE_HOSTS = ("autorocket-bucket.s3.ap-south-1.amazonaws.com",)  # where AutoRocket keeps attendance selfies; IMAGE_HOSTS adds more
+_HOST_RE = re.compile(r"^[A-Za-z0-9.-]+$")
+
+
+def _img_src() -> str:
+    """'self' + data: + ONLY the image hosts we trust (attendance selfie bucket): the chat can show those photos, never images from anywhere else."""
+    extra = [h.strip().lower() for h in get_settings().image_hosts.split(",")]
+    hosts = [h for h in dict.fromkeys([*DEFAULT_IMAGE_HOSTS, *extra]) if h and _HOST_RE.match(h)]
+    return " ".join(["'self'", "data:", *[f"https://{h}" for h in hosts]])
+
+
 def _frame_ancestors() -> str:
     """'self' plus the AutoRocket OS origins from FRAME_ANCESTORS (comma separated; anything that is not a plain origin is ignored)."""
     extra = [o.strip().rstrip("/") for o in get_settings().frame_ancestors.split(",")]
@@ -74,7 +85,7 @@ async def security_headers(request: Request, call_next):
     resp.headers["Referrer-Policy"] = "no-referrer"
     resp.headers["Permissions-Policy"] = "microphone=(self), camera=(), geolocation=()"
     # AutoRocket OS opens this page in an iframe (like AI Boardroom): framing is limited by CSP frame-ancestors, not X-Frame-Options
-    resp.headers["Content-Security-Policy"] = f"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors {_frame_ancestors()}"
+    resp.headers["Content-Security-Policy"] = f"default-src 'self'; img-src {_img_src()}; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors {_frame_ancestors()}"
     return resp
 
 

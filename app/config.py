@@ -33,6 +33,7 @@ class Settings:
     assemblyai_models: str
     max_upload_mb: int
     frame_ancestors: str
+    image_hosts: str
     openai_model: str
 
 
@@ -57,5 +58,6 @@ def get_settings() -> Settings:
         assemblyai_models=_e("ASSEMBLYAI_SPEECH_MODELS", "universal-3-pro,universal-2"),
         max_upload_mb=50,  # hardcoded: 50 MB per message
         frame_ancestors=_e("FRAME_ANCESTORS"),
+        image_hosts=_e("IMAGE_HOSTS"),
         openai_model=_e("OPENAI_MODEL", "gpt-4o"),
     )

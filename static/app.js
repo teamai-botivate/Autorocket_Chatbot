@@ -173,7 +173,13 @@ function claims() { return parseJwt(token); }
 
 /* ---------- safe markdown ---------- */
 function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
-function link(url, text) { return '<a href="' + url.replace(/"/g, "%22").replace(/'/g, "%27") + '" target="_blank" rel="noopener noreferrer">' + text + "</a>"; }
+/* AutoRocket's own attendance selfies (S3 .../attendance-photos/...) show as small photos in the answer; every other link stays a text link. The CSP also only allows images from the trusted bucket. */
+const SELFIE_RE = /^https:\/\/[a-z0-9.-]+\.amazonaws\.com\/attendance-photos\/[^\s"'<>]+\.(?:jpe?g|png|webp)(?:\?[^\s"'<>]*)?$/i;
+function link(url, text) {
+  const href = url.replace(/"/g, "%22").replace(/'/g, "%27");
+  if (SELFIE_RE.test(url)) return '<a class="selfie" href="' + href + '" target="_blank" rel="noopener noreferrer" title="Open the photo"><img src="' + href + '" alt="Attendance selfie" loading="lazy" referrerpolicy="no-referrer"><span>' + text + "</span></a>";
+  return '<a href="' + url.replace(/"/g, "%22").replace(/'/g, "%27") + '" target="_blank" rel="noopener noreferrer">' + text + "</a>";
+}
 function inline(s) {
   const keep = [], hold = (h) => "\u0000" + (keep.push(h) - 1) + "\u0000";
   const t = esc(s)
