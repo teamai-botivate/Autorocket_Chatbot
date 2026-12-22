@@ -49,3 +49,15 @@ def test_actions_are_icon_only_with_a_tooltip():
     fn = js[js.index("function actBtn"): js.index("function actBtn") + 330]
     assert "dataset.tip = label" in fn and "<span>" not in fn and 'setAttribute("aria-label", label)' in fn
     assert ".act::after{content:attr(data-tip)" in css and ".act span{display:none}" in css
+
+
+def test_first_question_from_the_os_page_is_taken_once_and_removed_from_the_url():
+    js = (ROOT / "static" / "app.js").read_text(encoding="utf-8")
+    code = js[js.index("function takeQuestion"): js.index("function dropQuestion")]
+    run = lambda q: subprocess.run(["node", "-e", code + "\nprocess.stdout.write(JSON.stringify(takeQuestion(" + json.dumps(q) + ")));"], capture_output=True, text=True, check=True).stdout  # noqa: E731
+    assert json.loads(run("?token=abc&q=How%20many%20active+employees%3F")) == "How many active employees?"
+    assert json.loads(run("?q=" + "a" * 5000)) == "a" * 4000
+    assert json.loads(run("?token=abc")) == "" and json.loads(run("?q=%E0%A4%A")) == ""  # none / malformed encoding
+    assert "<" in json.loads(run("?q=%3Cb%3Ex")) and True  # it stays plain text: it is put in the textarea and sent as a normal question
+    boot = js[js.index("async function boot()"): js.index("async function boot()") + 3000]
+    assert "dropQuestion()" in boot and "pendingQ && agentKey && !busy" in boot and 'pendingQ = ""' in boot  # sent once, only after sign-in and agent selection

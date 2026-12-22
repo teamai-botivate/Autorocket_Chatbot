@@ -94,6 +94,10 @@ function workspaceUrl(pathname, search, hash) {
   if (!m) return null;
   return "/" + (search || "") + (hash && hash !== "#" ? hash : "#/agent/" + m[1]);
 }
+/* The OS Boardroom page can open the chat with a first question: /workspace/<agent>?token=...&q=<text>. It is taken ONCE and removed from the address bar; it is then sent as an ordinary question of the signed-in user. */
+let pendingQ = "";
+function takeQuestion(search) { const m = /[?&]q=([^&#]*)/.exec(search || ""); if (!m) return ""; try { return decodeURIComponent(m[1].replace(/\+/g, " ")).replace(/\s+/g, " ").trim().slice(0, 4000); } catch (e) { return ""; } }
+function dropQuestion() { const u = new URL(location.href); if (u.searchParams.has("q")) { pendingQ = takeQuestion(location.search); u.searchParams.delete("q"); history.replaceState(null, "", u.pathname + (u.search || "") + u.hash); } }
 function normalizeUrl() { const u = workspaceUrl(location.pathname, location.search, location.hash); if (u) history.replaceState(null, "", u); }
 const uid = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
 
@@ -141,7 +145,7 @@ async function getSession() {
   return j.token;
 }
 async function boot() {
-  normalizeUrl();
+  normalizeUrl(); dropQuestion();
   try {
     token = await getSession();
     $("gate").hidden = true; $("status").textContent = ""; const sb = $("subtitle"); if (sb.dataset.orig) sb.textContent = sb.dataset.orig;
@@ -153,6 +157,7 @@ async function boot() {
     agents = ag.agents || [];
     if (loadedFor !== storeKey()) { convs = []; current = null; load(); }
     renderAgentNav(); renderHome(); route();
+    if (pendingQ && agentKey && !busy) { const q = pendingQ; pendingQ = ""; $("input").value = q; autosize(); send().catch((er) => { $("status").textContent = er.message; setBusy(false); }); } else pendingQ = "";
   } catch (e) {
     if (e.needKey) { $("gate").hidden = false; if ($("keyIn").value) $("keyErr").textContent = "Wrong access key"; }
     else $("status").textContent = e.message;
