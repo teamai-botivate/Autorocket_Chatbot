@@ -5,6 +5,7 @@ import asyncio
 import dataclasses
 import json
 import logging
+import hashlib
 import re
 import sys
 import time
@@ -14,7 +15,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, model_validator
 
@@ -67,6 +68,9 @@ def _frame_ancestors() -> str:
 async def security_headers(request: Request, call_next):
     resp = await call_next(request)
     resp.headers["X-Content-Type-Options"] = "nosniff"
+    ct = resp.headers.get("content-type", "")
+    if request.method == "GET" and "Cache-Control" not in resp.headers and (ct.startswith(("text/css", "text/html")) or "javascript" in ct):
+        resp.headers["Cache-Control"] = "no-cache"  # revalidate every time (304 when unchanged)
     resp.headers["Referrer-Policy"] = "no-referrer"
     resp.headers["Permissions-Policy"] = "microphone=(self), camera=(), geolocation=()"
     # AutoRocket OS opens this page in an iframe (like AI Boardroom): framing is limited by CSP frame-ancestors, not X-Frame-Options
@@ -310,11 +314,31 @@ async def chat(req: ChatReq, request: Request, authorization: str | None = Heade
     return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
+_STATIC = Path(ROOT) / "static"
+_idx: tuple | None = None
+
+
+def _index_html() -> str:
+    """index.html with a content version on its three assets (/style.css?v=<hash>): a browser can never mix a new page with an old
+    cached style.css/app.js after a deploy (the cause of a half-styled chat inside the OS popup)."""
+    global _idx
+    files = [_STATIC / n for n in ("theme.js", "style.css", "app.js", "index.html")]
+    sig = tuple(f.stat().st_mtime_ns for f in files)
+    if _idx and _idx[0] == sig:
+        return _idx[1]
+    v = hashlib.sha1(b"".join(f.read_bytes() for f in files[:3])).hexdigest()[:10]
+    html = re.sub(r'(src|href)="(/(?:theme\.js|style\.css|app\.js))"', lambda m: f'{m.group(1)}="{m.group(2)}?v={v}"', files[3].read_text(encoding="utf-8"))
+    _idx = (sig, html)
+    return html
+
+
+@app.get("/")
+@app.get("/index.html")
 @app.get("/workspace")
 @app.get("/workspace/{agent_key}")
 async def workspace(agent_key: str = ""):
-    """AutoRocket OS opens /workspace/<agent>?token=... (same URL shape as AI Boardroom); the page picks the agent itself."""
-    return FileResponse(Path(ROOT) / "static" / "index.html", headers={"Cache-Control": "no-store"})
+    """The page. AutoRocket OS opens /workspace/<agent>?token=... (same URL shape as AI Boardroom); the page picks the agent itself."""
+    return HTMLResponse(_index_html(), headers={"Cache-Control": "no-store"})
 
 
 app.mount("/", StaticFiles(directory=str(Path(ROOT) / "static"), html=True), name="static")

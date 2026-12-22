@@ -32,7 +32,7 @@ def _get(path):
 def test_index_structure_sidebar_topbar_composer():
     html = _get("/")
     head = html.split("</head>")[0]
-    assert '<script src="/theme.js"></script>' in head and 'data-theme="light"' in html and 'name="color-scheme"' in html
+    assert re.search(r'<script src="/theme\.js(\?v=[0-9a-f]{10})?"></script>', head) and 'data-theme="light"' in html and 'name="color-scheme"' in html
     for i in ("sidebar", "agentNav", "chatsBox", "convList", "search", "newBtn", "who", "whoName", "whoTier", "whoCo", "themeBtn", "collapseBtn",
               "sideClose", "menuBtn", "topAv", "chatTitle", "subtitle", "orgPill", "coChip", "pdfChatBtn", "attachBtn", "fileIn", "input", "micBtn",
               "sendBtn", "stopBtn", "chips", "backdrop", "accessBox"):

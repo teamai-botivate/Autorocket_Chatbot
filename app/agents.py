@@ -112,16 +112,31 @@ def consulted_agents(tool: str, args: dict, limit: int = 2) -> list[AgentDef]:
     ag = [_load()[k] for k in ORDER if k in _load() and k not in ("super", "implementer")]
     if tool == "app_api":
         key = str(args.get("endpoint", ""))
-        return [a for a in ag if a.endpoints and key in a.endpoints][:limit]
+        own = [a for a in ag if a.endpoints and key in a.endpoints]
+        # one screen, one agent: the agent whose name prefixes the screen key (hr_attendance_daily -> HR), else the first department
+        # owner; Strategy is a broad overview agent and is named only when it is the sole owner
+        pref = [a for a in own if key.startswith(a.key + "_")]
+        return (pref or [a for a in own if a.key != "strategy"] or own)[:1]
     names: set[str] = set()
     if tool == "describe_tables":
         names = {str(x) for x in (args.get("tables") or [])}
     elif tool == "run_sql":
         _TBL_RE = _TBL_RE or re.compile(r'"([A-Za-z_][A-Za-z0-9_]*)"')
         names = set(_TBL_RE.findall(str(args.get("sql", ""))))
-    scored = [(len(names & a.tables), i, a) for i, a in enumerate(ag) if a.tables and names & a.tables]
-    scored.sort(key=lambda x: (-x[0], x[1]))
-    return [a for _, _, a in scored[:limit]]
+    def cover(pool: list[AgentDef]) -> list[AgentDef]:
+        out: list[AgentDef] = []
+        left = set(names)
+        while left and len(out) < limit:  # greedy cover: the most specific agent for the tables still unexplained
+            cand = [a for a in pool if a.tables and left & a.tables and a not in out]
+            if not cand:
+                break
+            best = max(cand, key=lambda a: (len(left & a.tables), -len(a.tables)))
+            out.append(best)
+            left -= best.tables
+        return out
+
+    # Strategy is a broad overview agent that lists tables of every department: name it only when no department agent owns them
+    return cover([a for a in ag if a.key != "strategy"]) or cover(ag)
 
 
 def can_use(p: Principal, key: str) -> bool:

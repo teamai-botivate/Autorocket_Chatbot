@@ -23,8 +23,13 @@ def env(monkeypatch):
 
 def test_owner_lookup_for_screens_and_tables():
     hr_ep = next(iter(agents_mod.get_agent("hr").endpoints))
-    owners = agents_mod.consulted_agents("app_api", {"endpoint": hr_ep})
-    assert "hr" in [a.key for a in owners] and all(a.key not in ("super", "implementer") for a in owners)
+    owners = agents_mod.consulted_agents("app_api", {"endpoint": "hr_attendance_daily"})
+    assert [a.key for a in owners] == ["hr"]  # one screen, one agent (prefix match), no Strategy next to it
+    assert [a.key for a in agents_mod.consulted_agents("app_api", {"endpoint": "hr_advance_request_stats"})] == ["hr"]  # shared with CFO, but the name says HR
+    sales_lead = next(e for e in sorted(agents_mod.get_agent("sales").endpoints) if "lead" in e)
+    assert [a.key for a in agents_mod.consulted_agents("app_api", {"endpoint": sales_lead})] == ["sales"]
+    two = agents_mod.consulted_agents("run_sql", {"sql": 'SELECT 1 FROM "HrEmployee" e JOIN "L2OLead" l ON true'})
+    assert {a.key for a in two} == {"hr", "sales"}
     t = agents_mod.consulted_agents("run_sql", {"sql": 'SELECT count(*) FROM "HrEmployee" e JOIN "HrAttendance" a ON a."employeeId"=e."employeeId"'})
     assert t and t[0].key == "hr"
     assert agents_mod.consulted_agents("search_schema", {"query": "x"}) == []

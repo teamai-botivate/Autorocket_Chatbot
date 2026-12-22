@@ -26,7 +26,7 @@ def _get(path):
 
 def test_assets_are_absolute_so_they_load_at_workspace_path():
     html = _get("/")
-    assert 'href="/style.css"' in html and 'src="/app.js"' in html and 'src="/vendor/chart.umd.min.js"' in html
+    assert re.search(r'href="/style\.css(\?v=[0-9a-f]{10})?"', html) and re.search(r'src="/app\.js(\?v=[0-9a-f]{10})?"', html) and 'src="/vendor/chart.umd.min.js"' in html
     # no relative asset URL may remain (it would resolve to /workspace/... and 404)
     for tag in re.findall(r'(?:src|href)="([^"]+)"', html):
         assert tag.startswith(("/", "#", "http")), tag
