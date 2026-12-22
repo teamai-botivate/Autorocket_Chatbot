@@ -100,6 +100,30 @@ def allowed_for(p: Principal) -> list[AgentDef]:
     return out
 
 
+_TBL_RE = None
+
+
+def consulted_agents(tool: str, args: dict, limit: int = 2) -> list[AgentDef]:
+    """Which department agents own the data a tool call reads (for the Super Agent's "asking AI HR Head ..." stage line).
+    Screens: the agents that list the endpoint. Tables: the agents whose domain tables overlap most with the tables named."""
+    import re
+
+    global _TBL_RE
+    ag = [_load()[k] for k in ORDER if k in _load() and k not in ("super", "implementer")]
+    if tool == "app_api":
+        key = str(args.get("endpoint", ""))
+        return [a for a in ag if a.endpoints and key in a.endpoints][:limit]
+    names: set[str] = set()
+    if tool == "describe_tables":
+        names = {str(x) for x in (args.get("tables") or [])}
+    elif tool == "run_sql":
+        _TBL_RE = _TBL_RE or re.compile(r'"([A-Za-z_][A-Za-z0-9_]*)"')
+        names = set(_TBL_RE.findall(str(args.get("sql", ""))))
+    scored = [(len(names & a.tables), i, a) for i, a in enumerate(ag) if a.tables and names & a.tables]
+    scored.sort(key=lambda x: (-x[0], x[1]))
+    return [a for _, _, a in scored[:limit]]
+
+
 def can_use(p: Principal, key: str) -> bool:
     return any(a.key == key for a in allowed_for(p))
 

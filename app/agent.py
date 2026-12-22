@@ -372,6 +372,7 @@ async def run_turn(p: Principal, history: list[dict], message: str, access_token
     answer_parts: list[str] = []
     first_token_ms: int | None = None
     steps = 0
+    consulted: dict[str, dict] = {}
     try:
         for step in range(s.max_tool_steps):
             last = step == s.max_tool_steps - 1
@@ -406,6 +407,12 @@ async def run_turn(p: Principal, history: list[dict], message: str, access_token
                 break
             msgs.append({"role": "assistant", "content": [b.model_dump(exclude_none=True) for b in final.content]})
             uses = [b for b in final.content if b.type == "tool_use"]
+            if ag and ag.key == "super":  # tell the user WHICH department agents the Super Agent is asking (shown in the typing stage line)
+                for b in uses:
+                    owners = agents_mod.consulted_agents(b.name, b.input or {})
+                    if owners:
+                        consulted.update({a.key: {"key": a.key, "name": a.name, "icon": a.icon, "color": a.color} for a in owners})
+                        yield {"type": "consulting", "id": b.id, "agents": [{"key": a.key, "name": a.name, "icon": a.icon, "color": a.color} for a in owners], "purpose": str((b.input or {}).get("purpose") or "")[:120]}
 
             async def one(b):
                 tr: dict = {"id": b.id, "name": b.name, "label": str((b.input or {}).get("purpose") or ""), "ok": True}
@@ -442,6 +449,7 @@ async def run_turn(p: Principal, history: list[dict], message: str, access_token
             "meta": {
                 "model": model or s.model, "agent": ag.key if ag else "", "steps": steps, "usage": usage,
                 "first_token_ms": first_token_ms, "total_ms": int((time.perf_counter() - t0) * 1000),
+                "consulted": list(consulted.values()),
             },
         }
     except Exception as e:  # noqa: BLE001

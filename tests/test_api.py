@@ -106,7 +106,7 @@ def test_tool_loop_runs_guarded_sql_and_streams(monkeypatch):
     monkeypatch.setattr(agent, "client", lambda: fc)
     evs = run(TestClient(app), {"message": "how many vendors?", "history": []})
     types = [e["type"] for e in evs]
-    assert types == ["tool_start", "tool_end", "text", "done"]
+    assert types == ["tool_start", "consulting", "tool_end", "text", "done"]  # the Super Agent says which department it asks (Purchase owns "Vendor")
     done = evs[-1]
     assert done["content"] == "You have **7** vendors."
     assert f"'{TENANT}'" in ran["sql"] and "LIMIT 500" in ran["sql"]  # tenant filter + cap were added by the guard
