@@ -6,6 +6,7 @@ import dataclasses
 import json
 import logging
 import hashlib
+import mimetypes
 import re
 import sys
 import time
@@ -325,6 +326,7 @@ async def chat(req: ChatReq, request: Request, authorization: str | None = Heade
     return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
+mimetypes.add_type("font/woff2", ".woff2")  # self-hosted Inter: the static mount must send a font type (the stdlib does not know .woff2 everywhere)
 _STATIC = Path(ROOT) / "static"
 _idx: tuple | None = None
 

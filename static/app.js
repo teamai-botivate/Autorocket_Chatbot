@@ -47,15 +47,15 @@ const ICONS = {
 };
 function ic(n, s, w) { s = s || 20; return '<svg viewBox="0 0 24 24" width="' + s + '" height="' + s + '" fill="none" stroke="currentColor" stroke-width="' + (w || 1.9) + '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + (ICONS[n] || "") + "</svg>"; }
 /* the 9 agents: icon + gradient (the API only sends an emoji and one colour; unknown agents fall back to those) */
-const AGENT_STYLE = {
-  cfo: { i: "coin", c1: "#d97706", c2: "#dc2626", short: "CFO" }, accountant: { i: "calc", c1: "#0d9488", c2: "#0284c7", short: "Accountant" },
-  coo: { i: "gauge", c1: "#2563eb", c2: "#0891b2", short: "COO" }, hr: { i: "users", c1: "#7c3aed", c2: "#c026d3", short: "HR" },
-  sales: { i: "trend", c1: "#059669", c2: "#65a30d", short: "Sales" }, purchase: { i: "box", c1: "#ea580c", c2: "#e11d48", short: "Purchase" },
-  implementer: { i: "rocket", c1: "#4f46e5", c2: "#7c3aed", short: "Implementer" }, strategy: { i: "compass", c1: "#db2777", c2: "#e11d48", short: "Strategy" },
-  super: { i: "spark", c1: "#334155", c2: "#6d28d9", short: "Super" },
+const AGENT_STYLE = { /* the same accent gradients as the AutoRocket OS Boardroom page (Tailwind 400/500 -> 600) */
+  cfo: { i: "coin", c1: "#fbbf24", c2: "#eab308", short: "CFO" }, accountant: { i: "calc", c1: "#14b8a6", c2: "#0891b2", short: "Accountant" },
+  coo: { i: "gauge", c1: "#3b82f6", c2: "#0284c7", short: "COO" }, hr: { i: "users", c1: "#8b5cf6", c2: "#c026d3", short: "HR" },
+  sales: { i: "trend", c1: "#10b981", c2: "#16a34a", short: "Sales" }, purchase: { i: "box", c1: "#f97316", c2: "#ef4444", short: "Purchase" },
+  implementer: { i: "rocket", c1: "#6366f1", c2: "#9333ea", short: "Implementer" }, strategy: { i: "compass", c1: "#f43f5e", c2: "#db2777", short: "Strategy" },
+  super: { i: "spark", c1: "#334155", c2: "#0f172a", short: "Super" },
 };
 function agentLook(key, a) {
-  const s = AGENT_STYLE[key] || {}, c1 = s.c1 || (a && a.color) || "#4f46e5", c2 = s.c2 || c1;
+  const s = AGENT_STYLE[key] || {}, c1 = s.c1 || (a && a.color) || "#475569", c2 = s.c2 || c1;
   return { style: "--c1:" + c1 + ";--c2:" + c2, short: s.short || String((a && a.name) || key || "Agent").replace(/^AI\s+/i, ""), icon: (n) => (s.i ? ic(s.i, n || 20) : esc(String((a && a.icon) || "💬"))) };
 }
 function tileFor(span, key, a, size) { const look = agentLook(key, a); span.style.cssText = look.style; span.innerHTML = look.icon(size || 20); return span; }
@@ -239,7 +239,7 @@ function renderBlocks(blocks, into, ref) {
         const d = b.data, box = el("div", "chartbox"), cv = el("canvas"); box.append(cv); into.insertBefore(box, ref || null);
         const cs = getComputedStyle(document.documentElement); Chart.defaults.color = cs.getPropertyValue("--muted").trim() || "#667085"; Chart.defaults.borderColor = cs.getPropertyValue("--line").trim() || "rgba(0,0,0,.1)";
         const pie = d.type === "pie" || d.type === "doughnut";
-        const pal = ["#4f46e5", "#06b6d4", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#ec4899", "#14b8a6", "#64748b"];
+        const pal = ["#1447e6", "#06b6d4", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#ec4899", "#14b8a6", "#64748b"];
         charts.push(new Chart(cv, { type: d.type, data: { labels: d.labels.slice(0, 24), datasets: d.series.slice(0, 6).map((s, n) => ({ label: s.name, data: (Array.isArray(s.data) ? s.data : []).slice(0, 24), backgroundColor: pie ? pal : pal[n % pal.length], borderColor: pie ? "#fff" : pal[n % pal.length], tension: 0.25 })) }, options: { responsive: true, maintainAspectRatio: false, plugins: { title: { display: !!d.title, text: d.title || "" } } } }));
       }
     } catch (e) { /* skip broken block */ }
@@ -352,7 +352,7 @@ function renderMessages() {
   box.scrollTop = box.scrollHeight;
 }
 function renderWelcome(box) {
-  const a = agentOf(agentKey) || { name: "AutoRocket AI", icon: "🚀", color: "#4f46e5", tagline: "", suggestions: SUGGESTIONS };
+  const a = agentOf(agentKey) || { name: "AutoRocket AI", icon: "🚀", color: "#475569", tagline: "", suggestions: SUGGESTIONS };
   const w = el("div", "welcome"), tile = tileFor(el("div", "agent-ico"), agentKey, a, 38), first = firstName();
   const h = el("h2"); h.append(first ? "Hi " + first + ", I'm your " : "I'm your "); h.append(el("span", "grad-text", a.name)); h.append(".");
   w.append(tile, h, el("p", null, (a.tagline ? a.tagline + ". " : "") + "I read your live AutoRocket data (read-only) and show where each number comes from."));
@@ -421,7 +421,7 @@ function renderHome() {
 }
 function setTop(a) {
   const t = $("topAv");
-  if (a) tileFor(t, a.key, a, 20); else { t.style.cssText = "--c1:#4f46e5;--c2:#c026d3"; t.innerHTML = ic("spark", 20); }
+  if (a) tileFor(t, a.key, a, 20); else { t.style.cssText = "--c1:#334155;--c2:#0f172a"; t.innerHTML = ic("spark", 20); }
 }
 function route() {
   const m = /^#\/agent\/([a-z_]+)/.exec(location.hash);
@@ -606,7 +606,7 @@ function openReport(idxs) {
   });
   if (!body) { $("status").textContent = "Nothing to export yet."; return; }
   const title = "AutoRocket-" + a.name.replace(/\s+/g, "-") + "-" + new Date().toISOString().slice(0, 10);
-  const css = "@page{size:A4;margin:16mm 14mm}*{box-sizing:border-box}body{font:13px/1.55 system-ui,Segoe UI,Roboto,Arial,sans-serif;color:#172033;margin:0}header{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid #4f39f6;padding-bottom:10px;margin-bottom:14px}.brand{font-size:20px;font-weight:800;letter-spacing:.5px;color:#4f39f6}.brand small{display:block;color:#667085;font-size:11px;font-weight:500;letter-spacing:0}.meta{font-size:11.5px;color:#475467;text-align:right}.meta b{color:#172033}section{margin:0 0 16px;break-inside:auto}.q{background:#ecebfe;border-radius:8px;padding:8px 12px;margin-bottom:8px}.q p{margin:2px 0 0}.a h3,.a h4,.a h5{margin:12px 0 4px}table{border-collapse:collapse;width:100%;margin:8px 0;font-size:12px;break-inside:avoid}th,td{border:1px solid #d0d5dd;padding:5px 8px;text-align:left;vertical-align:top}th{background:#f2f4f7}tr:nth-child(even) td{background:#fafafa}p{margin:6px 0}ul,ol{margin:6px 0;padding-left:20px}code,pre{background:#f2f4f7;border-radius:4px;font-size:11.5px}pre{padding:8px;white-space:pre-wrap}.kpis{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.kpi{border:1px solid #d0d5dd;border-radius:8px;padding:6px 10px;min-width:110px}.kpi .l{font-size:11px;color:#667085}.kpi .v{font-size:16px;font-weight:700}.kpi .d{font-size:11px;color:#475467}.ch img{max-width:100%;max-height:300px;margin:8px 0}footer{margin-top:18px;border-top:1px solid #d0d5dd;padding-top:8px;font-size:10.5px;color:#667085}";
+  const css = "@page{size:A4;margin:16mm 14mm}*{box-sizing:border-box}body{font:13px/1.55 system-ui,Segoe UI,Roboto,Arial,sans-serif;color:#172033;margin:0}header{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid #1447e6;padding-bottom:10px;margin-bottom:14px}.brand{font-size:20px;font-weight:800;letter-spacing:.5px;color:#1447e6}.brand small{display:block;color:#667085;font-size:11px;font-weight:500;letter-spacing:0}.meta{font-size:11.5px;color:#475467;text-align:right}.meta b{color:#172033}section{margin:0 0 16px;break-inside:auto}.q{background:#eaf0ff;border-radius:8px;padding:8px 12px;margin-bottom:8px}.q p{margin:2px 0 0}.a h3,.a h4,.a h5{margin:12px 0 4px}table{border-collapse:collapse;width:100%;margin:8px 0;font-size:12px;break-inside:avoid}th,td{border:1px solid #d0d5dd;padding:5px 8px;text-align:left;vertical-align:top}th{background:#f2f4f7}tr:nth-child(even) td{background:#fafafa}p{margin:6px 0}ul,ol{margin:6px 0;padding-left:20px}code,pre{background:#f2f4f7;border-radius:4px;font-size:11.5px}pre{padding:8px;white-space:pre-wrap}.kpis{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.kpi{border:1px solid #d0d5dd;border-radius:8px;padding:6px 10px;min-width:110px}.kpi .l{font-size:11px;color:#667085}.kpi .v{font-size:16px;font-weight:700}.kpi .d{font-size:11px;color:#475467}.ch img{max-width:100%;max-height:300px;margin:8px 0}footer{margin-top:18px;border-top:1px solid #d0d5dd;padding-top:8px;font-size:10.5px;color:#667085}";
   const html = "<!doctype html><html><head><meta charset='utf-8'><title>" + esc(title) + "</title><style>" + css + "</style></head><body><header><div class='brand'>AUTOROCKET AI<small>" + esc(a.name) + " · Report</small></div><div class='meta'><div><b>" + esc(multiInfo(meta).multi ? multiInfo(meta).label : (company || "Company")) + "</b></div>" + (multiInfo(meta).multi && multiInfo(meta).names.length ? "<div><small>" + esc(multiInfo(meta).names.join(", ")) + "</small></div>" : "") + "<div>Prepared for " + esc(c.name || "user") + (meta.access ? " (" + esc(meta.access.tier_label) + ")" : "") + "</div><div>" + esc(now) + " IST</div></div></header>" + body + "<footer>Generated by AutoRocket AI from live AutoRocket data (read-only). Figures are as of the time above; verify important numbers on the AutoRocket screens named in each answer.</footer></body></html>";
   const w = window.open("", "_blank");
   if (!w) { $("status").textContent = "Please allow pop-ups for this site to download the PDF."; return; }
