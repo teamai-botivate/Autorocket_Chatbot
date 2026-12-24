@@ -25,6 +25,7 @@ class Settings:
     demo_access_key: str
     max_tool_steps: int
     max_rows: int
+    export_max_rows: int
     statement_timeout_ms: int
     rate_limit_per_min: int
     cors_origin: str
@@ -50,6 +51,7 @@ def get_settings() -> Settings:
         demo_access_key=_e("DEMO_ACCESS_KEY"),
         max_tool_steps=int(_e("MAX_TOOL_STEPS", "8")),
         max_rows=int(_e("MAX_ROWS", "500")),
+        export_max_rows=int(_e("EXPORT_MAX_ROWS", "20000")),
         statement_timeout_ms=int(_e("STATEMENT_TIMEOUT_MS", "15000")),
         rate_limit_per_min=int(_e("RATE_LIMIT_PER_MIN", "20")),
         cors_origin=_e("CORS_ORIGIN"),

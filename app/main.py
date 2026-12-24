@@ -16,7 +16,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, model_validator
 
@@ -27,6 +27,7 @@ from .auth import AuthError, access_token_for, company_name, demo_session, same_
 from .config import ROOT, get_settings
 from .db import close_pool
 from .kb import catalog_for
+from . import reports as reports_mod
 from . import tenantkey
 from . import voice as voice_mod
 from .policy import Principal, access_summary
@@ -117,7 +118,7 @@ def _principal(authorization: str | None) -> Principal:
 
 
 # ---- request guard: sign-in and size are checked BEFORE a (possibly huge) body is read or parsed ---------------------------
-_BODY_LIMITS = {"/api/chat": 75 * 1024 * 1024, "/api/transcribe": 13 * 1024 * 1024}  # chat: 4 files of 50 MB total as base64 plus text; voice: 12 MB audio
+_BODY_LIMITS = {"/api/chat": 75 * 1024 * 1024, "/api/transcribe": 13 * 1024 * 1024, "/api/export/pdf": 2 * 1024 * 1024}  # chat: 4 files of 50 MB total as base64 plus text; voice: 12 MB audio
 
 
 class _TooLarge(Exception):
@@ -324,6 +325,58 @@ async def chat(req: ChatReq, request: Request, authorization: str | None = Heade
                 _ATTACH_SEM.release()
 
     return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+_FILE_GONE = "This file has expired or is not yours. Ask again to create it."
+
+
+@app.get("/api/files/{file_id}")
+async def download_file(file_id: str, authorization: str | None = Header(default=None)):
+    """A report file the assistant created for THIS user (in memory, 20 minutes). Anyone else, or an expired id, gets the same 404."""
+    p = _principal(authorization)
+    _limit("files:" + p.user_id, 60)
+    f = reports_mod.STORE.get(file_id[:64], p.user_id, p.tenant_id)
+    if f is None:
+        return JSONResponse({"detail": _FILE_GONE}, status_code=404, headers={"Cache-Control": "no-store"})
+    return Response(f.data, media_type=f.content_type, headers={
+        "Content-Disposition": f'attachment; filename="{reports_mod.safe_header_name(f.name)}"', "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+
+_PDF_SEM = asyncio.Semaphore(3)  # at most 3 answer-PDF renders at once (CPU)
+
+
+class ExportItem(BaseModel):
+    question: str = Field(default="", max_length=4000)
+    answer: str = Field(default="", max_length=60000)
+
+
+class ExportPdfReq(BaseModel):
+    title: str = Field(default="", max_length=120)
+    agent: str = Field(default="", max_length=60)
+    company: str = Field(default="", max_length=120)
+    items: list[ExportItem] = Field(min_length=1, max_length=60)
+
+
+@app.post("/api/export/pdf")
+async def export_pdf(req: ExportPdfReq, authorization: str | None = Header(default=None)):
+    """A formatted PDF of chat answers (markdown rendered by the server). Content is never logged or stored."""
+    p = _principal(authorization)
+    _limit("exportpdf:" + p.user_id, 20)
+    clean_ = lambda s, n: "".join(ch for ch in s if ch.isprintable() and ch not in "\r\n").strip()[:n]  # noqa: E731
+    items = [i.model_dump() for i in req.items if i.question.strip() or i.answer.strip()]
+    if not items:
+        raise HTTPException(422, "Nothing to export.")
+    if _PDF_SEM.locked():
+        raise HTTPException(429, "Several PDFs are being created. Please try again in a moment.")
+    async with _PDF_SEM:
+        try:
+            data = await asyncio.to_thread(reports_mod.build_answers_pdf, clean_(req.title, 120), clean_(req.agent, 60), clean_(req.company, 120), items)
+        except Exception:  # noqa: BLE001
+            log.exception("answer pdf failed")  # no content in the log
+            raise HTTPException(500, "Could not create the PDF. Please try again.") from None
+    name = f"autorocket-{reports_mod.file_name(clean_(req.agent, 30) or 'answer', 'pdf')}"
+    return Response(data, media_type="application/pdf", headers={
+        "Content-Disposition": f'attachment; filename="{reports_mod.safe_header_name(name)}"', "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
 
 mimetypes.add_type("font/woff2", ".woff2")  # self-hosted Inter: the static mount must send a font type (the stdlib does not know .woff2 everywhere)

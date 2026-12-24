@@ -353,3 +353,35 @@ a.selfie span{font-size:12.5px;color:var(--muted)}
 /* dark mode: a hairline ring so dark agent tiles (Super) do not vanish into the dark surface; the delete card shows the agent tile like the chat list */
 [data-theme="dark"] .av,[data-theme="dark"] .conv .cagent,[data-theme="dark"] .advisor-icon,[data-theme="dark"] .welcome .agent-ico{box-shadow:inset 0 0 0 1px rgba(255,255,255,.14)}
 .modal-chat .cagent{flex:none;width:34px;height:34px;border-radius:12px;display:flex;align-items:center;justify-content:center;color:#fff;background:linear-gradient(135deg,var(--c1,#475569),var(--c2,#0f172a))}
+
+/* files the chatbot created (Excel / PDF / CSV): download cards under the answer */
+.fblock{margin-top:14px}
+.fcap{margin:0 0 8px;font-size:13.5px;font-weight:600;color:var(--muted)}
+.fcards{display:flex;flex-direction:column;gap:8px;max-width:560px}
+.fcard{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r);background:var(--solid);box-shadow:var(--shadow1)}
+.ftile{width:48px;height:48px;border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:#fff;background:var(--ft,#475569)}
+.ftile b{font-size:9.5px;letter-spacing:.5px;line-height:1;font-weight:800}
+.fx-xlsx{--ft:#15803d}.fx-pdf{--ft:#c62828}.fx-csv{--ft:#475569}.fx-other{--ft:#475569}
+.fmeta{min-width:0;display:flex;flex-direction:column;gap:2px}
+.fname{font-size:14px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fsub{font-size:12.5px;color:var(--muted)}.fwarn{color:var(--muted);font-weight:500;font-style:italic}
+.fbtn{min-height:44px;padding:0 18px;border-radius:12px;display:inline-flex;align-items:center;justify-content:center;gap:8px;background:var(--primary);color:var(--on-primary);font-weight:650;font-size:14px;transition:filter .2s,transform .2s}
+.fbtn:hover{filter:brightness(1.08);transform:translateY(-1px)}
+.fbtn:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+.fbtn:disabled{opacity:.6;cursor:not-allowed;transform:none;filter:none}
+.fbtn.busy svg{display:none}
+.fbtn.busy::before{content:"";width:16px;height:16px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite}
+.fnote{grid-column:1/-1;font-size:13px;line-height:1.4;color:var(--muted)}
+.fnote[hidden]{display:none}
+.fnote.err{color:var(--bad)}
+.fcard.expired{border-color:var(--bad-line);background:var(--bad-bg)}
+.fcard.expired .ftile{filter:grayscale(.8);opacity:.7}
+@keyframes spin{to{transform:rotate(360deg)}}
+.act.busy svg{opacity:.2}
+.act.busy::before{content:"";position:absolute;inset:0;margin:auto;width:16px;height:16px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite}
+.top-btn.busy .pi{position:relative;display:inline-flex;width:18px;height:18px}
+.top-btn.busy .pi svg{opacity:0}
+.top-btn.busy .pi::after{content:"";position:absolute;inset:1px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite}
+.act:disabled,.top-btn:disabled{cursor:progress}
+@media (max-width:640px){.fcard{grid-template-columns:auto minmax(0,1fr)}.fbtn{grid-column:1/-1;width:100%}}
+@media (prefers-reduced-motion:reduce){.fbtn.busy::before,.act.busy::before,.top-btn.busy .pi::after{animation-duration:2s}}

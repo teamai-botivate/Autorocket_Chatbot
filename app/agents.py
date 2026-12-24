@@ -120,9 +120,10 @@ def consulted_agents(tool: str, args: dict, limit: int = 2) -> list[AgentDef]:
     names: set[str] = set()
     if tool == "describe_tables":
         names = {str(x) for x in (args.get("tables") or [])}
-    elif tool == "run_sql":
+    elif tool in ("run_sql", "export_report"):
         _TBL_RE = _TBL_RE or re.compile(r'"([A-Za-z_][A-Za-z0-9_]*)"')
-        names = set(_TBL_RE.findall(str(args.get("sql", ""))))
+        sqls = [str(args.get("sql", ""))] + [str(x.get("sql", "")) for x in (args.get("sections") or []) if isinstance(x, dict)]
+        names = set(_TBL_RE.findall(" ".join(sqls)))
     def cover(pool: list[AgentDef]) -> list[AgentDef]:
         out: list[AgentDef] = []
         left = set(names)

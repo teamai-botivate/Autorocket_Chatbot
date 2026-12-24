@@ -49,6 +49,44 @@ TOOLS: list[dict[str, Any]] = [
             "required": ["sql", "purpose"],
         },
     },
+    {
+        "name": "export_report",
+        "description": (
+            "Create a real downloadable file (PDF, Excel .xlsx or CSV) that you AUTHOR for the user. Use it whenever the user asks for a report, export, file, download, PDF, Excel or CSV. "
+            "First gather and verify the facts with run_sql / app_api; then call this ONCE. You write the title, summary, key figures and observations (only numbers you verified); "
+            "every table comes straight from the SQL you give per section, with ALL rows (up to the export limit), so the file is complete and exact. Company filter and row cap are added automatically. "
+            "CSV holds one table only (the first sql section). The file is shown to the user as a download card under your answer."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "format": {"type": "string", "enum": ["pdf", "xlsx", "csv"]},
+                "title": {"type": "string", "maxLength": 120},
+                "subtitle": {"type": "string", "maxLength": 200},
+                "summary": {"type": "string", "maxLength": 4000, "description": "Executive summary in markdown (verified numbers only)"},
+                "kpis": {
+                    "type": "array", "maxItems": 8,
+                    "items": {"type": "object", "properties": {"label": {"type": "string"}, "value": {"type": "string"}, "note": {"type": "string"}}, "required": ["label", "value"]},
+                },
+                "sections": {
+                    "type": "array", "maxItems": 8,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "heading": {"type": "string", "maxLength": 120},
+                            "text": {"type": "string", "maxLength": 6000, "description": "Markdown: findings or observations for this section"},
+                            "sql": {"type": "string", "maxLength": 8000, "description": "ONE read-only SELECT whose result becomes this section's table"},
+                            "table_note": {"type": "string", "maxLength": 300},
+                        },
+                        "required": ["heading"],
+                    },
+                },
+                "basis": {"type": "string", "maxLength": 1500, "description": "How the figures were counted (the screen/rule they follow)"},
+                "purpose": {"type": "string", "maxLength": 80, "description": "Short human label, e.g. 'Create overdue tasks Excel'"},
+            },
+            "required": ["format", "title", "sections", "purpose"],
+        },
+    },
 ]
 
 APP_TOOLS: list[dict[str, Any]] = [
@@ -235,10 +273,120 @@ async def _run_sql_multi(p: Principal, sql: str, cat, trace: dict, s) -> tuple[s
     return "\n".join(out), False
 
 
+def _parse_export(args: dict) -> dict:
+    """Validate an export_report call (document schema v2; the old v1 {format,title,sql} is one section). Raises ValueError with a message the model can act on."""
+    fmt = str(args.get("format", "")).lower().strip()
+    if fmt not in ("pdf", "xlsx", "csv"):
+        raise ValueError('format must be "pdf", "xlsx" or "csv".')
+    title = str(args.get("title") or "").strip()[:120]
+    if not title:
+        raise ValueError("title is required.")
+    raw = args.get("sections")
+    if raw is None and args.get("sql"):  # v1: a single table
+        raw = [{"heading": title, "sql": args.get("sql")}]
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("sections is required: a list of up to 8 sections, each with a heading and a sql and/or text.")
+    if len(raw) > 8:
+        raise ValueError("at most 8 sections are allowed; merge some.")
+    sections = []
+    for x in raw:
+        if not isinstance(x, dict):
+            raise ValueError("each section must be an object with heading, text and/or sql.")
+        sec = {"heading": str(x.get("heading") or "").strip()[:120], "text": str(x.get("text") or "")[:6000], "sql": str(x.get("sql") or "").strip()[:8000], "note": str(x.get("table_note") or "")[:300]}
+        if sec["sql"] or sec["text"].strip():
+            sections.append(sec)
+    if not sections:
+        raise ValueError("at least one section needs a sql or a text.")
+    if fmt == "csv" and not any(x["sql"] for x in sections):
+        raise ValueError("a CSV needs at least one section with a sql (CSV holds the first table only).")
+    kraw = args.get("kpis") or []
+    if not isinstance(kraw, list) or len(kraw) > 8 or any(not isinstance(k, dict) or not str(k.get("label", "")).strip() or k.get("value") in (None, "") for k in kraw):
+        raise ValueError("kpis must be a list of at most 8 objects, each with label and value.")
+    kpis = [{"label": str(k["label"])[:60], "value": str(k["value"])[:40], "note": str(k.get("note") or "")[:80]} for k in kraw]
+    return {"format": fmt, "title": title, "subtitle": str(args.get("subtitle") or "")[:200], "summary": str(args.get("summary") or "")[:4000],
+            "kpis": kpis, "sections": sections, "basis": str(args.get("basis") or "")[:1500]}
+
+
+async def _export_table(p: Principal, sql: str, cat, s, cap: int, timeout: int):
+    """One section's table: the same guard as run_sql (cap = export limit); in the organisation view once per company with a first column "Company"."""
+    from . import reports as R
+
+    tally_ok = p.tally_pages is not None and not p.multi_company
+    if not p.multi_company:
+        g = guard(sql, cat, p.tenant_id, cap, p.tally_company_ids, tally_ok)
+        res = await run_read_only(g.sql, cap, timeout)
+        return g, R.Table(res["columns"], res["rows"], len(res["rows"]), bool(res["truncated"]))
+    gs = [(cid, name, guard(sql, cat, cid, cap, p.tally_company_ids, False)) for cid, name in p.companies]
+    sem = asyncio.Semaphore(MULTI_SQL_CONCURRENCY)
+
+    async def one(g):
+        async with sem:
+            return await run_read_only(g.sql, cap, timeout)
+
+    results = await asyncio.gather(*[one(g) for _, _, g in gs])
+    cols = ["Company"] + list(results[0]["columns"])
+    rows: list[list] = []
+    trunc = any(r["truncated"] for r in results)
+    for (_, name, _), r in zip(gs, results):
+        rows.extend([name] + list(row) for row in r["rows"])
+    if len(rows) > cap:
+        rows, trunc = rows[:cap], True
+    return gs[0][2], R.Table(cols, rows, len(rows), trunc)
+
+
+async def _export_report(p: Principal, args: dict, cat, trace: dict, s) -> tuple[str, bool]:
+    from . import reports as R
+
+    try:
+        spec = _parse_export(args)
+    except ValueError as e:
+        trace["error"] = str(e)[:200]
+        return f"Invalid export request: {e}", True
+    cap = max(1, s.export_max_rows)
+    timeout = max(30000, s.statement_timeout_ms)
+    sections: list[R.Section] = []
+    first_sql, tables = "", []
+    tally_ok = p.tally_pages is not None and not p.multi_company
+    for sec in spec["sections"]:  # check EVERY section's SQL first: nothing runs when any of them is blocked / invalid
+        if sec["sql"]:
+            guard(sec["sql"], cat, p.companies[0][0] if p.multi_company else p.tenant_id, cap, p.tally_company_ids, tally_ok)
+    for sec in spec["sections"]:  # any blocked / invalid SQL fails the WHOLE call (GuardError -> is_error) so the model can fix it
+        tbl = None
+        if sec["sql"]:
+            g, tbl = await _export_table(p, sec["sql"], cat, s, cap, timeout)
+            tbl.note = sec["note"]
+            first_sql = first_sql or g.original
+            tables += [t for t in g.tables if t not in tables]
+        sections.append(R.Section(sec["heading"] or (f"Table {len(sections) + 1}" if tbl else "Details"), sec["text"], tbl))
+    company = f"All Companies ({len(p.companies)})" if p.multi_company else (p.company or "")
+    doc = R.Doc(spec["title"], spec["subtitle"], company, spec["summary"], spec["kpis"], sections, spec["basis"])
+    data, ctype, ext = await asyncio.to_thread(R.build_file, doc, spec["format"])
+    fname = R.file_name(spec["title"], ext)
+    f = R.STORE.put(p.user_id, p.tenant_id, fname, ctype, data)
+    tbls = [(sc, sc.table) for sc in sections if sc.table is not None]
+    rows = sum(t.total_rows for _, t in tbls)
+    trunc = any(t.truncated for _, t in tbls)
+    trace["sql"], trace["tables"], trace["rows"] = first_sql, tables, rows
+    trace["file"] = {"id": f.id, "name": fname, "format": ext, "rows": rows, "truncated": trunc}
+    trace["sample"] = f"exported {fname}"
+    out = [f"FILE CREATED: {fname} ({spec['format'].upper()}, {len(data) // 1024} KB). It is attached under your answer as a download card; the user can download it there."]
+    for sc, t in tbls:
+        line = f'- Table "{sc.heading}": {t.total_rows:,} rows{" (row limit reached: more rows exist)" if t.truncated else ""}; columns: {", ".join(map(str, t.columns))}'
+        out.append(line)
+        if t.rows:
+            out.append("  first rows: " + json.dumps(t.rows[:5], ensure_ascii=False, default=str)[:600])
+    if spec["format"] == "csv" and len(tbls) > 1:
+        out.append("NOTE: a CSV holds only ONE table (the first sql section); tell the user, and offer Excel for all sections.")
+    out.append("Do NOT paste the rows or a link. Reply in 2-4 short lines: what the file contains, the key verified figures, and that it can be downloaded below.")
+    return "\n".join(out), False
+
+
 async def _exec_tool(p: Principal, name: str, args: dict, trace: dict, access: str = "", ag: "agents_mod.AgentDef | None" = None) -> tuple[str, bool]:
     s = get_settings()
     cat = _agent_catalog(p, ag)
     try:
+        if name == "export_report":
+            return await _export_report(p, args, cat, trace, s)
         if name == "search_schema":
             hits = cat.search(str(args.get("query", "")))
             if not hits:
@@ -317,6 +465,10 @@ def _memory_digest(traces: list[dict]) -> str:
         if t.get("name") == "app_api":
             parts.append(f"- {t.get('label','')}: screen API {t.get('source')} params={t.get('params')} | result={t.get('sample','')[:350]}")
             continue
+        if t.get("name") == "export_report" and t.get("file"):
+            f = t["file"]
+            parts.append(f"- exported file {f['name']} ({f['rows']} rows; the file may have expired) | SQL: {str(t.get('sql',''))[:400]}")
+            continue
         if t.get("name") != "run_sql":
             continue
         parts.append(f"- {t.get('label','')}: SQL: {str(t.get('sql',''))[:500]} | rows={t.get('rows')} | sample={t.get('sample','')[:300]}")
@@ -373,6 +525,7 @@ async def run_turn(p: Principal, history: list[dict], message: str, access_token
     first_token_ms: int | None = None
     steps = 0
     consulted: dict[str, dict] = {}
+    files: list[dict] = []
     try:
         for step in range(s.max_tool_steps):
             last = step == s.max_tool_steps - 1
@@ -426,6 +579,9 @@ async def run_turn(p: Principal, history: list[dict], message: str, access_token
             for tr, _ in results:
                 traces.append(tr)
                 yield {"type": "tool_end", "id": tr["id"], "ok": tr["ok"], "ms": tr["ms"], "label": tr["label"], "name": tr["name"]}
+                if tr.get("file") and tr["ok"]:
+                    files.append(tr["file"])
+                    yield {"type": "file", **tr["file"]}
             msgs.append({"role": "user", "content": [r for _, r in results]})
         answer = "\n\n".join(answer_parts).strip() or (
             "I can't help with that request. This assistant is read-only and never shows passwords, login tokens or other people's credentials, "
@@ -450,6 +606,7 @@ async def run_turn(p: Principal, history: list[dict], message: str, access_token
                 "model": model or s.model, "agent": ag.key if ag else "", "steps": steps, "usage": usage,
                 "first_token_ms": first_token_ms, "total_ms": int((time.perf_counter() - t0) * 1000),
                 "consulted": list(consulted.values()),
+                "files": files,
             },
         }
     except Exception as e:  # noqa: BLE001

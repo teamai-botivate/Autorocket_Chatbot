@@ -43,6 +43,9 @@ const ICONS = {
   menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   chevl: '<path d="M15 6l-6 6 6 6"/>',
   chevr: '<path d="M9 6l6 6-6 6"/>',
+  download: '<path d="M12 4v11m0 0l-4-4m4 4l4-4M5 20h14"/>',
+  sheet: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 9h16M4 15h16M10 9v12"/>',
+  table: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M9 10v9"/>',
   alert: '<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/>',
 };
 function ic(n, s, w) { s = s || 20; return '<svg viewBox="0 0 24 24" width="' + s + '" height="' + s + '" fill="none" stroke="currentColor" stroke-width="' + (w || 1.9) + '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + (ICONS[n] || "") + "</svg>"; }
@@ -265,6 +268,7 @@ function whyPanel(m, question) {
       if (t.sql) { const d = el("details", "sqld"), pre = el("pre"); pre.textContent = t.sql; d.append(el("summary", null, "Show SQL"), pre); li.append(d); }
       ul.append(li);
     });
+    ((meta.files && meta.files.length ? meta.files : m.files) || []).forEach((f) => { if (f && f.id) ul.append(el("li", null, "\u2713 Created " + f.name + (f.rows != null ? " (" + f.rows + " rows)" : ""))); });
     l.append(ul); box.append(l);
     const tb = [...new Set(used.flatMap((t) => t.tables || []))]; if (tb.length) row("5. Tables read", tb.join(", "));
     row("How", "The figures come from those lookups on your live data; the wording was written from the results.");
@@ -327,12 +331,12 @@ function renderMessages() {
       const sp = splitBlocks(m.content); sp.text = takeBasis(sp.text).text; const body = el("div"); body.innerHTML = md(sp.text); b.append(body); renderBlocks(sp.blocks, body, body.children[1] || null); /* KPI cards and charts sit right after the first paragraph */
       if (m.stopped) b.append(el("div", "stopped", "(stopped)"));
       const nm = el("div", "ai-name"); nm.append(aobj.name || "AutoRocket AI"); if (m.meta && m.meta.total_ms != null) nm.append(el("small", null, (m.meta.total_ms / 1000).toFixed(1) + " s"));
-      const wrap = el("div", "ai-body"); wrap.append(nm, b);
+      const wrap = el("div", "ai-body"); wrap.append(nm, b); const fb = filesBlock(m.files); if (fb) wrap.append(fb);
       if (!busy && !m.error && m.content) {
         const a = el("div", "acts"), prev = idx > 0 ? msgs[idx - 1] : null; let cp = null;
         cp = actBtn("copy", "Copy", () => copyAnswer(m, cp)); a.append(cp);
         if (idx === msgs.length - 1 && prev && prev.role === "user" && !(prev.files && prev.files.length)) a.append(actBtn("refresh", "Regenerate", () => regenerate(idx)));
-        a.append(actBtn("doc", "PDF report", () => openReport([idx])));
+        const pb = actBtn("doc", "Download as PDF", null); pb.onclick = () => exportPdf([idx], pb); a.append(pb);
         if (m.meta && Array.isArray(m.meta.consulted) && m.meta.consulted.length) {
           const cr = el("div", "consulted"); cr.append(el("span", "cl-t", "Consulted:"));
           m.meta.consulted.forEach((c) => { const chip = el("span", "cc"), tile = el("span", "cct"); tileFor(tile, c.key, c, 14); chip.append(tile, el("span", null, c.name)); cr.append(chip); });
@@ -440,7 +444,7 @@ function route() {
 /* ---------- streaming ---------- */
 function setBusy(b) { busy = b; $("sendBtn").hidden = b; $("stopBtn").hidden = !b; $("input").disabled = b; $("attachBtn").disabled = b; $("micBtn").disabled = b || !!(rec && rec.transcribing); $("composer").classList.toggle("busy", b); }
 function friendlyTool(t) { return t.name === "app_api" ? (t.label || "Reading the AutoRocket screen") : t.name === "describe_app_api" ? "Reading screen rules" : t.name === "run_sql" ? (t.label || "Querying your data") : t.name === "describe_tables" ? "Reading table definitions" : "Finding the right tables"; }
-function historyFrom(arr) { return arr.filter((m) => !m.error).slice(-20).map((m) => ({ role: m.role, content: m.content + (m.files && m.files.length ? "\n[The user attached: " + m.files.join(", ") + "]" : ""), memory: m.memory || undefined })); }
+function historyFrom(arr) { return arr.filter((m) => !m.error).slice(-20).map((m) => ({ role: m.role, content: m.content + (m.role === "user" && m.files && m.files.length ? "\n[The user attached: " + m.files.join(", ") + "]" : "") + (m.role === "assistant" && m.files && m.files.length ? "\n[Files created for the user: " + m.files.map((f) => f.name + " (" + (f.rows != null ? f.rows + " rows" : f.format) + ")").join(", ") + "]" : ""), memory: m.memory || undefined })); }
 async function send() {
   let text = $("input").value.trim(); if (busy || (!text && !pending.length) || !agentKey) return;
   if (!text) text = "Please review the attached file" + (pending.length > 1 ? "s" : "") + " and summarise the key points.";
@@ -517,9 +521,10 @@ async function stream(text, history, files) {
         if (ev.type === "text") { live.content += ev.text; kick(); }
         else if (ev.type === "tool_start") { tools[ev.id] = { name: ev.name, label: "", done: false }; addStage(friendlyTool(tools[ev.id]) + "…"); }
         else if (ev.type === "consulting") { const nm = (ev.agents || []).map((a) => a.name).join(" and "); if (nm) addStage("Asking " + nm + (ev.purpose ? ": " + ev.purpose : "") + "…"); }
+        else if (ev.type === "file") { const nf = normalizeFile(ev); if (nf) live.files = mergeFile(live.files, nf); }
         else if (ev.type === "tool_end") { if (tools[ev.id]) Object.assign(tools[ev.id], { done: true, ok: ev.ok, label: ev.label }); }
         else if (ev.type === "error") { live.content = live.content || ev.message; live.error = true; $("status").textContent = ev.message; }
-        else if (ev.type === "done") { live.content = ev.content; live.trace = ev.trace; live.meta = ev.meta; live.memory = ev.memory; kick(); }
+        else if (ev.type === "done") { live.content = ev.content; live.trace = ev.trace; live.meta = ev.meta; live.memory = ev.memory; ((ev.meta && ev.meta.files) || []).forEach((x) => { const nf = normalizeFile(x); if (nf) live.files = mergeFile(live.files, nf); }); kick(); }
       }
     }
     await drain();
@@ -583,6 +588,137 @@ async function toggleMic() {
     finally { rec = null; micUi("idle"); }
   };
   mr.start();
+}
+
+/* ---------- files the chatbot created (Excel / PDF / CSV) + server-rendered PDF ---------- */
+/* ==== files-helpers:start (pure functions, no DOM access: unit-tested with node) ==== */
+const PDF_MAX_ITEMS = 60, EXPIRED_MSG = "This file has expired. Ask again to create it.";
+function kpiBlockToTable(data) {
+  if (!Array.isArray(data) || !data.length) return "";
+  const cell = (v) => String(v == null ? "" : v).replace(/\|/g, "\\|").replace(/\s+/g, " ").trim();
+  const rows = data.slice(0, 10).filter((k) => k && typeof k === "object").map((k) => "| " + cell(k.label) + " | " + cell(k.value) + (k.delta ? " (" + cell(k.delta) + ")" : "") + " |");
+  return rows.length ? "| Metric | Value |\n|---|---|\n" + rows.join("\n") : "";
+}
+/* the answer text for the server PDF: ```kpi blocks become a small table, chart blocks are dropped; the Basis paragraph stays */
+function answerForPdf(content) {
+  let t = String(content || "");
+  t = t.replace(/```kpi\s*\n([\s\S]*?)```/g, (m, body) => { try { const tb = kpiBlockToTable(JSON.parse(body)); return tb ? "\n\n" + tb + "\n\n" : ""; } catch (e) { return ""; } });
+  t = t.replace(/```chart\s*\n[\s\S]*?```/g, "\n\n(chart omitted)\n\n");
+  t = t.replace(/```(?:kpi|chart)[\s\S]*$/, "");
+  return t.replace(/\n{3,}/g, "\n\n").trim();
+}
+function pdfItems(msgs, idxs) {
+  const out = [];
+  for (const i of idxs || []) {
+    const m = msgs[i]; if (!m || m.role !== "assistant" || m.error || !String(m.content || "").trim()) continue;
+    const answer = answerForPdf(m.content); if (!answer) continue;
+    const prev = i > 0 ? msgs[i - 1] : null;
+    out.push({ question: prev && prev.role === "user" ? String(prev.content || "").slice(0, 2000) : "", answer });
+    if (out.length >= PDF_MAX_ITEMS) break;
+  }
+  return out;
+}
+function pdfPayload(msgs, idxs, agentName, companyLabel, single) {
+  const items = pdfItems(msgs, idxs), q = items.length === 1 ? items[0].question.replace(/\s+/g, " ").trim() : "";
+  const title = single && q ? q.slice(0, 80) : (agentName || "AutoRocket AI") + " report";
+  return { items, body: { title, agent: agentName || "AutoRocket AI", company: companyLabel || "", items } };
+}
+function safeName(n) { return String(n || "").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").trim().slice(0, 150) || "download"; }
+function nameFromDisposition(h) {
+  const s = String(h || ""); let m = /filename\*\s*=\s*(?:UTF-8|utf-8)''([^;]+)/.exec(s);
+  if (m) { try { return safeName(decodeURIComponent(m[1].trim())); } catch (e) { /* fall through */ } }
+  m = /filename\s*=\s*"([^"]+)"/.exec(s) || /filename\s*=\s*([^;]+)/.exec(s);
+  return m ? safeName(m[1].trim()) : "";
+}
+function pdfFallbackName(agent, d) { return "autorocket-" + (String(agent || "chat").replace(/[^a-z0-9_-]/gi, "") || "chat") + "-" + (d || new Date()).toISOString().slice(0, 10) + ".pdf"; }
+function fileTypeInfo(format) {
+  const f = String(format || "").toLowerCase();
+  return f === "xlsx" ? { cls: "xlsx", label: "XLSX", icon: "sheet" } : f === "pdf" ? { cls: "pdf", label: "PDF", icon: "doc" } : f === "csv" ? { cls: "csv", label: "CSV", icon: "table" } : { cls: "other", label: "FILE", icon: "doc" };
+}
+function normalizeFile(f) {
+  if (!f || typeof f !== "object" || !f.id) return null;
+  const rows = Number(f.rows);
+  return { id: String(f.id).slice(0, 200), name: safeName(f.name || "report"), format: String(f.format || "").toLowerCase().slice(0, 8), rows: Number.isFinite(rows) && rows >= 0 ? rows : null, truncated: !!f.truncated };
+}
+function mergeFile(list, f) { const l = Array.isArray(list) ? list : []; if (f && !l.some((x) => x.id === f.id)) l.push(f); return l; }
+function fileSub(f) {
+  if (f.rows == null) return "";
+  const n = f.rows.toLocaleString("en-IN");
+  return f.truncated ? "First " + n + " row" + (f.rows === 1 ? "" : "s") + " only" : n + " row" + (f.rows === 1 ? "" : "s");
+}
+/* ==== files-helpers:end ==== */
+
+function saveBlob(blob, name) {
+  const url = URL.createObjectURL(blob), a = document.createElement("a");
+  a.href = url; a.download = safeName(name); a.rel = "noopener"; a.style.display = "none"; document.body.append(a); a.click();
+  setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 1500);
+}
+function markExpired(card, msg) {
+  card.classList.add("expired"); card.fbtn.disabled = true; card.fbtn.setAttribute("aria-disabled", "true");
+  card.fnote.hidden = false; card.fnote.classList.add("err"); card.fnote.textContent = msg || EXPIRED_MSG;
+}
+function setFileLabel(btn, text) { btn.lab.textContent = text; }
+async function downloadFile(f, card) {
+  const btn = card.fbtn, note = card.fnote;
+  if (btn.disabled) return;
+  btn.disabled = true; btn.classList.add("busy"); btn.setAttribute("aria-busy", "true"); setFileLabel(btn, "Downloading…"); note.hidden = true; note.classList.remove("err");
+  let label = "Download";
+  try {
+    const r = await fetch("/api/files/" + encodeURIComponent(f.id), { headers: { Authorization: "Bearer " + token } });
+    if (!r.ok) {
+      let msg = ""; try { const j = await r.json(); msg = String(j.detail || j.message || ""); } catch (e) { /* no body */ }
+      if (r.status === 404 || r.status === 410) { f.expired = msg || EXPIRED_MSG; save(); markExpired(card, f.expired); return; }
+      throw new Error(r.status === 401 ? "Your session has expired. Open AI Chat again from AutoRocket." : (msg || "Could not download the file (" + r.status + ")."));
+    }
+    const blob = await r.blob(); saveBlob(blob, nameFromDisposition(r.headers.get("Content-Disposition")) || f.name); label = "Downloaded";
+  } catch (e) {
+    note.hidden = false; note.classList.add("err"); note.textContent = e && e.message && !/Failed to fetch|NetworkError|Load failed/i.test(e.message) ? e.message : "Could not download the file. Check your connection and try again.";
+  } finally {
+    btn.classList.remove("busy"); btn.removeAttribute("aria-busy"); if (!card.classList.contains("expired")) btn.disabled = false;
+    setFileLabel(btn, label); if (label === "Downloaded") setTimeout(() => setFileLabel(btn, "Download"), 2200);
+  }
+}
+function fileCard(f) {
+  const t = fileTypeInfo(f.format), card = el("div", "fcard fx-" + t.cls), tile = el("span", "ftile"), metaBox = el("div", "fmeta");
+  tile.setAttribute("aria-hidden", "true"); tile.innerHTML = ic(t.icon, 22) + "<b>" + t.label + "</b>";
+  const nm = el("b", "fname"); nm.textContent = f.name; nm.title = f.name; metaBox.append(nm);
+  const sub = fileSub(f); if (sub) metaBox.append(el("span", "fsub", sub));
+  if (f.format === "pdf" && f.truncated) metaBox.append(el("span", "fsub fwarn", "Ask for the Excel file to get every row"));
+  const btn = el("button", "fbtn"); btn.type = "button"; btn.setAttribute("aria-label", "Download " + f.name); btn.innerHTML = ic("download", 18); btn.lab = el("span", null, "Download"); btn.append(btn.lab);
+  const note = el("div", "fnote"); note.setAttribute("role", "status"); note.hidden = true;
+  card.fbtn = btn; card.fnote = note; card.append(tile, metaBox, btn, note);
+  btn.onclick = () => downloadFile(f, card);
+  if (f.expired) markExpired(card, f.expired);
+  return card;
+}
+function filesBlock(files) {
+  const list = (files || []).filter((f) => f && f.id); if (!list.length) return null;
+  const box = el("div", "fblock"); box.append(el("div", "fcap", "You can download the file" + (list.length > 1 ? "s" : "") + " you asked for here."));
+  const cards = el("div", "fcards"); list.forEach((f) => cards.append(fileCard(f))); box.append(cards); return box;
+}
+
+/* ---------- PDF: the server renders a formatted PDF (the old print window is only the fallback) ---------- */
+let pdfBusy = false;
+function busyBtn(btn, on) {
+  if (!btn) return; btn.disabled = !!on; btn.classList.toggle("busy", !!on); btn.setAttribute("aria-busy", String(!!on));
+  if (btn.dataset.tip !== undefined) { if (on) { btn.dataset.tip0 = btn.dataset.tip; btn.dataset.tip = "Preparing PDF…"; btn.classList.add("show"); } else { if (btn.dataset.tip0) btn.dataset.tip = btn.dataset.tip0; btn.classList.remove("show"); } }
+  else if (on) { btn.dataset.title0 = btn.title || ""; btn.title = "Preparing PDF…"; } else if (btn.dataset.title0 !== undefined) btn.title = btn.dataset.title0;
+}
+async function exportPdf(idxs, btn) {
+  if (pdfBusy || !current) return;
+  const a = agentOf(current.agent) || agentOf(agentKey) || { name: "AutoRocket AI" }, mi = multiInfo(meta), co = mi.multi ? mi.label : (company || "");
+  const p = pdfPayload(current.messages, idxs, a.name, co, idxs.length === 1), akey = current.agent || agentKey;
+  if (!p.items.length) { $("status").textContent = "Nothing to export yet."; return; }
+  pdfBusy = true; busyBtn(btn, true); $("status").textContent = "";
+  try {
+    const r = await fetch("/api/export/pdf", { method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" }, body: JSON.stringify(p.body) });
+    if (!r.ok) throw new Error("export " + r.status);
+    const blob = await r.blob(), ct = r.headers.get("Content-Type") || blob.type || "";
+    if (!blob.size || !/pdf/i.test(ct)) throw new Error("not a pdf");
+    saveBlob(blob, nameFromDisposition(r.headers.get("Content-Disposition")) || pdfFallbackName(akey));
+  } catch (e) {
+    $("status").textContent = "Could not create the PDF on the server. Opening the print view instead."; openReport(idxs);
+  } finally { pdfBusy = false; busyBtn(btn, false); }
 }
 
 /* ---------- PDF report (the browser's own print-to-PDF: works for every language, tables and charts) ---------- */
@@ -669,7 +805,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("attachBtn").onclick = () => $("fileIn").click();
   $("fileIn").onchange = (e) => { addFiles(e.target.files); e.target.value = ""; };
   $("micBtn").onclick = () => { toggleMic().catch((e) => { $("status").textContent = e.message; rec = null; micUi("idle"); }); };
-  $("pdfChatBtn").onclick = () => { if (!current) { $("status").textContent = "Nothing to export yet."; return; } openReport(current.messages.map((m, i) => i).filter((i) => current.messages[i].role === "assistant" && !current.messages[i].error)); };
+  $("pdfChatBtn").onclick = () => { if (!current) { $("status").textContent = "Nothing to export yet."; return; } exportPdf(current.messages.map((m, i) => i).filter((i) => current.messages[i].role === "assistant" && !current.messages[i].error), $("pdfChatBtn")); };
   $("who").onclick = showAccess; $("accClose").onclick = () => { $("accessBox").hidden = true; }; $("accessBox").onclick = (e) => { if (e.target === $("accessBox")) $("accessBox").hidden = true; };
   const comp = $("composer");
   ["dragenter", "dragover"].forEach((ev) => comp.addEventListener(ev, (e) => { e.preventDefault(); comp.classList.add("drag"); }));

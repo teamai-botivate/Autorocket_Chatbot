@@ -61,7 +61,7 @@ def test_app_js_agents_theme_actions():
     assert "e.source !== window.parent && e.source !== window.opener" in body[:400]  # only the parent window may set the theme
     assert 'localStorage.setItem("ar_theme", t)' in js and "remember" in js
     # answer actions: Copy, Regenerate (last answer only, never for a message that had attachments), PDF report, Why this answer?
-    assert 'actBtn("copy", "Copy"' in js and 'actBtn("refresh", "Regenerate"' in js and 'actBtn("doc", "PDF report"' in js and '"Why this answer?"' in js
+    assert 'actBtn("copy", "Copy"' in js and 'actBtn("refresh", "Regenerate"' in js and 'actBtn("doc", "Download as PDF"' in js and '"Why this answer?"' in js
     assert "idx === msgs.length - 1" in js and "!(prev.files && prev.files.length)" in js and "async function regenerate(idx)" in js
     assert ".slice(0, 4)" in js and "Hi \" + first" in js  # 3-4 suggestions and a greeting with the first name
     assert "total_ms / 1000).toFixed(1)" in js  # response time next to the agent name
